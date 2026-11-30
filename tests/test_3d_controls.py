@@ -1,0 +1,44 @@
+"""The 3D panels' header controls: reset view and the colormap chooser act in the browser (not just in the Scene)."""
+import json
+import time
+
+import pytest
+
+from test_3d import pw, server3d  # noqa: F401  (fixture)
+
+
+def test_reset_view_and_colormap_chooser(server3d):
+    from test_e2e import http
+    ui = server3d
+    with pw.sync_playwright() as p:
+        br = p.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+        pg = br.new_page(viewport={"width": 1300, "height": 2000}); errors = []
+        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None); pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(f"http://127.0.0.1:{ui}/")
+        pg.wait_for_function("(() => { const a = GL3.p2, b = GL3.p3; return a && a.planes.z && b && b.vol; })()", timeout=60000)
+        state = lambda: json.loads(http(ui, "state")[2])["scene"]["panels"]
+        stats = lambda pid: pg.evaluate("""(pid) => { const c = document.querySelector('canvas[data-gl=' + pid + ']'), t = document.createElement('canvas'); t.width = c.width; t.height = c.height;
+            const x = t.getContext('2d'); x.drawImage(c, 0, 0); const d = x.getImageData(0, 0, t.width, t.height).data; let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * (i % 97); return s; }""", pid)
+        box = pg.evaluate("(() => { const r = document.querySelector('canvas[data-gl=p3]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
+        for pid in ("p3", "p2"):
+            box = pg.evaluate("(pid) => { const r = document.querySelector('canvas[data-gl=' + pid + ']').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }", pid)
+            pg.mouse.move(box[0] + box[2] * 0.5, box[1] + box[3] * 0.5); pg.mouse.down(); pg.mouse.move(box[0] + box[2] * 0.8, box[1] + box[3] * 0.3, steps=8); pg.mouse.up(); time.sleep(1.8)
+            assert state()[pid]["params"]["camera"] is not None
+            turned = stats(pid)
+            pg.locator(f"[data-camreset={pid}]").click(); time.sleep(2.2)
+            assert state()[pid]["params"]["camera"] is None, pid
+            cam = pg.evaluate(f"GL3.{pid}.cam")
+            assert cam["azimuth"] == 35 and cam["elevation"] == 25, (pid, cam)
+            assert stats(pid) != turned, pid                                     # and it was redrawn
+        # colormap chooser: p3 (volume) changes colours
+        before = stats("p3")
+        pg.select_option("[data-cm=p3]", "viridis"); time.sleep(2.2)
+        assert state()["p3"]["params"]["colormap"] == "viridis"
+        assert pg.evaluate("GL3.p3.o.cmap") == "viridis"
+        assert stats("p3") != before
+        # the Ortho view takes the colormap of its Slice viewer: choosing on the Ortho view must act too
+        before = stats("p2")
+        pg.select_option("[data-cm=p2]", "magma"); time.sleep(2.2)
+        assert pg.evaluate("GL3.p2.o.cmap") == "magma", pg.evaluate("GL3.p2.o.cmap")
+        assert stats("p2") != before
+        assert not errors, errors

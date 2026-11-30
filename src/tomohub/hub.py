@@ -1191,9 +1191,11 @@ class Hub:
             if vp is None or vp["type"] != "viewer":
                 return render.message(size, f"{prm['viewer']!r} is not a Slice viewer panel")
             vpp = vp["params"]
-            recon_id, cursor, cmap = vpp["recon"], vpp["cursor"], vpp["colormap"]
+            recon_id, cursor = vpp["recon"], vpp["cursor"]
+            cmap = vpp["colormap"] if cmap == "viewer" else cmap
             rng = vpp["range"] if isinstance(vpp["range"], list) else rng
             windows = vpp.get("visible")
+        cmap = "gray" if cmap == "viewer" else cmap
         rid, vol, meta = self._volume_for(scan, recon_id)
         if vol is None:
             return render.message(size, "no finished Reconstruction yet")

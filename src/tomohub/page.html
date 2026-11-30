@@ -85,7 +85,7 @@ function build() {
   for (const [pid, p] of Object.entries(S.scene.panels)) {
     const d = document.createElement('div'); d.className = 'card'; d.id = 'card' + pid;
     d.style.gridRow = `${p.grid.row + 1} / span ${p.grid.h}`; d.style.gridColumn = `${p.grid.col + 1} / span ${p.grid.w}`;
-    const cms = ['gray','viridis','magma','inferno','cividis','coolwarm','RdBu_r'].map(c => `<option${c === p.params.colormap ? ' selected' : ''}>${c}</option>`).join('');
+    const cms = [...(p.type === 'ortho' ? ['viewer'] : []), 'gray','viridis','magma','inferno','cividis','coolwarm','RdBu_r'].map(c => `<option${c === p.params.colormap ? ' selected' : ''}>${c}</option>`).join('');
     d.innerHTML = `<div class=bar><span class=drag draggable=true data-drag=${pid} title="drag onto another panel to move it">⠿</span><span class=t data-title=${pid} title="double-click to give this panel a label"></span><button data-rm=${pid} title="close this panel">×</button><span class=brk></span>` +
       `<select data-w=${pid} title="width in columns"></select><select data-h=${pid} title="height in rows"></select>` +
       (p.type === 'sinogram' || p.type === 'centre' ? `row <input type=number min=0 style="width:5em" data-row=${pid}>` : '') +
@@ -146,7 +146,7 @@ function build() {
   for (const e of g.querySelectorAll('[data-mode]')) e.onchange = () => patch({panels: {[e.dataset.mode]: {params: {mode: e.value}}}}, 'mode');
   for (const e of g.querySelectorAll('[data-op]')) e.onchange = () => patch({panels: {[e.dataset.op]: {params: {opacity: +e.value}}}}, 'opacity');
   for (const e of g.querySelectorAll('[data-thr]')) e.onchange = () => patch({panels: {[e.dataset.thr]: {params: {threshold: +e.value}}}}, 'threshold');
-  for (const e of g.querySelectorAll('[data-camreset]')) e.onclick = () => patch({panels: {[e.dataset.camreset]: {params: {camera: null}}}}, 'reset view');
+  for (const e of g.querySelectorAll('[data-camreset]')) e.onclick = () => glResetView(e.dataset.camreset);
   for (const e of g.querySelectorAll('img[data-cam]')) camAttach(e.dataset.cam, e);
   for (const e of g.querySelectorAll('[data-align]')) e.onchange = () => patch({panels: {[e.dataset.align]: {params: {align: e.checked}}}}, 'align');
   for (const e of g.querySelectorAll('[data-ab]')) e.onchange = () => { const [pid, k] = e.dataset.ab.split(':'); patch({panels: {[pid]: {params: {[k]: e.value === '' ? null : e.value}}}}, 'reconstruction'); };
@@ -681,10 +681,10 @@ function glState(pid) {
   glInteract(pid, st); return st;
 }
 function glParams(pid) {                                          // what to draw, from the panel and (Ortho) the linked viewer's live state
-  const p = S.scene.panels[pid], prm = p.params, o = {type: p.type, prm, recon: prm.recon, range: prm.range, cmap: prm.colormap, cursor: prm.cursor, visible: null};
+  const p = S.scene.panels[pid], prm = p.params, o = {type: p.type, prm, recon: prm.recon, range: prm.range, cmap: prm.colormap === 'viewer' ? 'gray' : prm.colormap, cursor: prm.cursor, visible: null};
   if (p.type === 'ortho' && prm.viewer && S.scene.panels[prm.viewer]) { const vp = S.scene.panels[prm.viewer], vs = VW[prm.viewer], vpp = vp.params;
-    o.recon = vpp.recon; o.cmap = vpp.colormap; o.range = Array.isArray(vpp.range) ? vpp.range : null; o.cursor = vs && vs.meta && vs.cursor ? vs.cursor : vpp.cursor;
-    o.visible = vs && vs.meta && vs.views && Object.keys(vs.views).length ? vvisible(vs) : vpp.visible; if (vs && vs.meta && Array.isArray(vs.range)) o.range = vs.range; if (vs && vs.cmap) o.cmap = vs.cmap; }
+    o.recon = vpp.recon; o.cmap = prm.colormap === 'viewer' ? vpp.colormap : prm.colormap; o.range = Array.isArray(vpp.range) ? vpp.range : null; o.cursor = vs && vs.meta && vs.cursor ? vs.cursor : vpp.cursor;
+    o.visible = vs && vs.meta && vs.views && Object.keys(vs.views).length ? vvisible(vs) : vpp.visible; if (vs && vs.meta && Array.isArray(vs.range)) o.range = vs.range; if (vs && vs.cmap && prm.colormap === 'viewer') o.cmap = vs.cmap; }
   return o;
 }
 async function glMeta(rec) {                                      // level-0 shape and the volume's range
@@ -799,7 +799,13 @@ function glInteract(pid, st) {                                    // dragging tu
   cv.onpointermove = ev => { if (!drag) return; st.cam = {...drag.c, azimuth: drag.c.azimuth - (ev.clientX - drag.x) * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + (ev.clientY - drag.y) * 0.5))}; drag.moved = true; glSchedule(pid); glFollow(pid); };
   cv.onpointerup = cv.onpointercancel = () => { cv.style.cursor = 'grab'; if (drag && drag.moved) save(); drag = null; st.drag = false; glSchedule(pid); };
   cv.onwheel = ev => { ev.preventDefault(); st.cam = {...st.cam, zoom: Math.max(0.1, Math.min(20, st.cam.zoom * Math.exp(-ev.deltaY * 0.0015)))}; glSchedule(pid); glFollow(pid); clearTimeout(st.saveT); st.saveT = setTimeout(save, 350); };
-  cv.ondblclick = () => { st.cam = {azimuth: 35, elevation: 25, zoom: 1}; glSchedule(pid); patch({panels: {[pid]: {params: {camera: null}}}}, 'reset view'); };
+  cv.onlostpointercapture = () => { if (drag) { if (drag.moved) save(); drag = null; } st.drag = false; cv.style.cursor = 'grab'; glSchedule(pid); };
+  cv.ondblclick = () => glResetView(pid);
+}
+function glResetView(pid) {                                       // the default view at once in this panel and its camera group, then the Scene
+  const g = (S.scene.panels[pid].link || {}).camera;
+  for (const [q, p] of Object.entries(S.scene.panels)) if ((q === pid || (g && (p.link || {}).camera === g)) && GL3[q]) { GL3[q].cam = {azimuth: 35, elevation: 25, zoom: 1}; GL3[q].drag = false; glSchedule(q); }
+  patch({panels: {[pid]: {params: {camera: null}}}}, 'reset view');
 }
 function glFollow(pid) {                                          // the other 3D panels in this panel's camera group turn with it, live
   const g = (S.scene.panels[pid].link || {}).camera; if (!g) return;

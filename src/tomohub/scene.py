@@ -282,7 +282,7 @@ PANEL_SPECS: dict[str, dict[str, Spec]] = {
         "recon": Str(None, "which Reconstruction or Fourier volume (r1, f1, ...); null = the newest finished Reconstruction (ignored when `viewer` is set)"),
         "cursor": Cursor("where the three planes meet, [z, y, x] voxel indices; null = the middle (ignored when `viewer` is set)"),
         "range": Range(None, "colour range; null = the Volume's (percentiles 1..99.5 of a sample)"),
-        "colormap": Choice(COLORMAPS, doc="matplotlib colormap"),
+        "colormap": Choice(["viewer"] + COLORMAPS, doc="matplotlib colormap; viewer = the colormap of the linked Slice viewer (the default)"),
         "camera": Camera("azimuth, elevation (degrees) and zoom of the view; drag in the page to turn it"),
         "background": Choice(["dark", "light"], doc="background colour"),
         "max_side": Num(None, 32, 1024, "largest side of the planes that are drawn, in voxels (a pyramid level at most this big); null = 512 in the browser, 256 on a machine without a GPU for the server's own pictures, 512 with one"),
