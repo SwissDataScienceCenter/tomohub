@@ -14,7 +14,7 @@ if ! ldconfig -p | grep -q libOSMesa; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libosmesa6 libegl1 libgl1-mesa-dri xvfb >/dev/null 2>&1
 fi
 # dependencies the image may lack; --no-deps for our own editable installs so pip never re-resolves torch
-python -m pip install --quiet aiohttp pillow pyvista trame trame-vtk trame-vuetify trame-client 2>&1 | tail -2
+python -m pip install --quiet aiohttp pillow pyvista trame trame-vtk trame-vuetify trame-client 'mcp>=2,<3' uvicorn scipy tifffile h5py matplotlib 2>&1 | tail -2
 python -m pip install --quiet --no-deps -e /myhome/astra-torch 2>&1 | tail -1
 python -m pip install --quiet --no-deps -e . 2>&1 | tail -1
 
