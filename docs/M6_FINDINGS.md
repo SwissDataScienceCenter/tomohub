@@ -1,0 +1,37 @@
+# M6 findings: movies and the operator skill
+
+2026-11-30.
+
+## Movies
+- **`run_job("movie", {panels | panel, sweep, fps, size, format, dry_run, force})`** renders one or more panels frame by frame while one thing sweeps, and writes H.264 (or an animated GIF when no ffmpeg exists). Sweeps: `projections {from, to, step}` (the current projection: projection, sinogram, statistics and re-projection panels), `slices {axis, from, to, step}` (the Cursor along an axis of every Slice viewer / Ortho view in the movie), `turntable {azimuth [a0, a1], elevation, frames, zoom}` (the camera of every Ortho view / Volume panel; a full turn does not repeat its first frame, so it loops). Several panels are placed side by side, each `size` (default 640 x 480).
+- **A movie is a job** like the others: `python -m tomohub.movie <dir>` in its own process, from a **private copy of the Scene** (the person's Scene, projection slider and layout are never touched: tested), with `status.json` progress, a `cancel` file, and ids `m1, m2, ...` (`jobs`: `movie:<id>`; the Status lists `movies`). Frames are the server renderer's pictures (the same as `snapshot`; the 3D panels through the VTK worker). Files: `<workspace>/movies/<id>/{movie.mp4|movie.gif, poster.png, request.json, scene.json, status.json, worker.log}`.
+- **`dry_run`** states the frame count, duration, format, ffmpeg path and a measured seconds per frame (it renders the panels once in the viewer), so the size of a movie can be stated before it is launched. More than 4000 frames is refused unless `force`.
+- **ffmpeg**: `$TOMOHUB_FFMPEG`, the persistent copy `/myhome/tools/ffmpeg/bin/ffmpeg` (libx264 present), `ffmpeg` on PATH, or the `imageio-ffmpeg` wheel; none = GIF. Frames are streamed to ffmpeg's stdin (its stderr goes to a file, per the earlier deadlock lesson), even dimensions for yuv420p, `-crf 20 -preset veryfast -movflags +faststart`.
+- **Movie panel** (`movie`: `movie` id or newest, `loop`, `autoplay`): a `<video>` of the file, served by `GET /movie/<id>.mp4` (aiohttp's FileResponse answers Range requests, so the browser can seek), progress while it renders, an "open" link; a snapshot of it is the movie's first frame; `describe` gives frames, fps, duration and the path.
+- Tests (`tests/test_movie.py`): the frame plans and their refusals, a two-panel projection movie (frame count read back by ffmpeg, Scene untouched, snapshot, describe, file endpoint refusals), the GIF fallback and a slices sweep, the limits, cancel, a turntable of a Volume panel.
+- Not covered by a browser test: playing the video (Playwright's Chromium has no H.264 decoder); the panel logic and the Range endpoint are tested, playback in a real browser is for the person to confirm.
+
+## file_4 movies (made on the live viewer, CPU)
+- **m1**, projections 0-1000 step 10 of the projection and sinogram panels (640 x 420 each, 101 frames at 20 fps, 5 s, 1280 x 420, 375 kB): 81 s to render (a cold sinogram read in the movie's own process, then about 0.7 s per frame; the dry-run's 3.1 s per frame measured on a cold viewer was pessimistic).
+- **m2**, a 72-frame turntable (elevation 22, 24 fps, 3 s, 1120 x 420, 837 kB) of the Volume panel and the Ortho view side by side through the CPU renderer: 42 s (0.6 s per frame).
+- **m3**, a slice sweep: the curtain viewer p25 (r1 | r2), z 0-252 step 4 (64 frames, 16 fps, 4 s, 640 x 800, 7.3 MB because the noisy full-resolution planes cost bits at crf 20): 111 s (1.7 s per frame: three full 2016-pixel planes drawn by matplotlib). Frames checked at z = 16 and z = 232: only the z plane changes, the y and x planes stay put, the cursor in every title follows. A movie draws the whole planes of a viewer as a snapshot does: the viewer's on-screen zoom is not applied.
+- Both were decoded back with ffmpeg: H.264 yuv420p, the right frame counts, durations 5.05 s and 3.00 s. Note: the 2016 x 300 projection in a 640 x 420 frame leaves a lot of white; a wider `size` for such panels is advisable.
+
+## Follow-up, 2026-11-30 (use feedback on the first movies)
+- **Crosshair**: the Slice viewer's snapshot (so a movie frame) draws the Cursor's crosshair in yellow on each plane (`crosshair` viewer parameter, default on), so in a slice sweep the moving z is a line travelling across the y and x planes, as the yellow line travels on the sinogram in a projection movie.
+- **`downsample` nearest | average** (movie parameter; `render.RESAMPLE`): "nearest" leaves matplotlib to take one source pixel per screen pixel (noise kept, the default and what the snapshots always did), "average" reduces an image that has more pixels than its axes by area averaging (PIL BOX on float32; unit noise reduced to 0.25 by a 4 x 4 mean, tested). It applies to projection, sinogram and Slice viewer pictures.
+- **`full_res: true`**: projections, sinograms and Slice viewer planes are drawn at one screen pixel per data pixel instead of `size` (3D panels keep `size`). Frames are limited to 8192 pixels on a side (`frame_too_big`, and `dry_run` reports the real frame size and warns). Panels of different shapes keep their own cell instead of being stretched to a common one. m4 (file_4, curtain viewer p25, z step 16, 16 frames, `average`): frames of 2100 x 2630, 6.7 s per frame to render (103 s), **31 MB** for 4 s (62 Mbit/s: the full-resolution reconstruction noise is expensive for H.264 at crf 20), decoded back with ffmpeg. Use a coarser step or `size` for lighter files.
+- **Movie panel**: `loop` is off by default; buttons "full screen" (in the page), "open" (new tab) and "download" (with a file name); the links are absolute URLs. The "open" link worked in the headless browser test; when it fails for someone, suspect an embedded browser (VS Code's) that cannot open tabs, which the other two buttons avoid.
+
+## Operator skill
+`/root/.claude/skills/tomohub-operator/SKILL.md` (modelled on `tt-viewer-operator`): the operator's role and limits (may: Scene edits, jobs, scratch scripts, restarting the viewer, launching pods after stating their size; must not: edit `src/`, `tests/`, `docs/`, commit, install into the venv), how to start and reach the viewer (MCP tools, and the plain HTTP API as a fallback), the Scene and its link groups, the usual order of work on a Scan with the cautions that go with each step (dry-run and state the size before a reconstruction, the re-projection error is not held-out and cannot discriminate centres on 180 degrees, ring correlation is shift-sensitive, a full Fourier volume needs a pod), where files live, heavy compute on RunAI (workers started inside a pod die with it), the GL situation, and when to stop and write a "request for the developer".
+
+## Also in this round
+- **The global cursor is the default**: a new Slice viewer (including a difference or curtain viewer) and a new Ortho view start in cursor group `global`, so the header's z, y, x sliders drive them unless a panel unticks its "global" box.
+- Earlier today: camera link group, opacity law, global slice sliders, rotation-centre toggle, client error log (M5C_FINDINGS follow-up).
+
+## Not done (across M5 and M6)
+- Colour range, opacity curve and iso-level widgets for the 3D panels; clipping planes.
+- A movie of arbitrary parameter values (only the three sweeps), a movie from more than one sweep at once, audio/annotations.
+- Agent-written code in workers (ADR 0002's "Operations"): never built; the closed vocabulary of `analyze` and `run_job` is what exists.
+- Comparing Reconstructions on different grids; the viewer <-> projection link.

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tomohub"
+version = "0.0.1"
+description = "Workbench where a person and an AI agent inspect tomography projections, run GPU reconstructions and check them by re-projection."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["numpy", "scipy", "h5py", "tifffile", "matplotlib", "pillow", "aiohttp", "mcp>=2,<3"]
+
+[project.optional-dependencies]
+dev = ["pytest", "playwright"]
+# 3D panels (Ortho view, Volume panel): `pip install vtk` on a GPU node with EGL; on a CPU-only machine `pip install --extra-index-url https://wheels.vtk.org vtk-osmesa`
+3d = ["vtk"]
+
+[project.scripts]
+tomohub = "tomohub.cli:main"
+
+[tool.setuptools.package-data]
+tomohub = ["page.html"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["gpu: needs CUDA (run on the GPU node)", "e2e: starts the real server (slow)"]

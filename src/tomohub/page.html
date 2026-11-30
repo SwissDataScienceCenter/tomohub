@@ -1,0 +1,862 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>TomoHub</title>
+<style>
+:root{--bg:#fff;--fg:#1c1c1c;--card:#f4f4f6;--line:#d0d0d6;--acc:#2b6cb0;--warn:#b00020}
+@media (prefers-color-scheme:dark){:root{--bg:#16171a;--fg:#e8e8ea;--card:#202228;--line:#3a3d46;--acc:#7ab3f0;--warn:#ff6b7f}}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+header h1{font-size:16px;margin:0 8px 0 0} header label{display:flex;gap:6px;align-items:center}
+#slider{width:min(46vw,520px)} select,button,input[type=number]{font:inherit;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 6px}
+#status{padding:4px 16px;font-size:12px;color:#888} #status b{color:var(--warn)}
+#grid{display:grid;gap:12px;padding:12px 16px;align-items:start} .card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px;min-width:0}
+.card .bar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:12px;margin-bottom:4px}.card .bar .t{font-weight:600;flex:1;min-width:0;font-size:13px} .card .bar .brk{flex-basis:100%;height:0}
+.drag{cursor:grab;user-select:none;opacity:.6;padding:0 2px}.card.over{outline:2px dashed var(--acc)}.card.dragging{opacity:.4}
+input[data-idx]::-webkit-inner-spin-button,input[data-idx]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0} input[data-idx]{-moz-appearance:textfield}
+.sl{margin:2px 0 4px} .sl input{width:100%;margin:0}
+.vw{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start} .vcol{flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.vplane .vhead{display:flex;gap:6px;align-items:center;font-size:12px} .vplane .vhead input{flex:1;margin:0} .vplane canvas{touch-action:none;cursor:crosshair;image-rendering:auto}
+.vmsg{font-size:12px;color:#888;padding:4px 0} .lk{font-size:11px;color:#888} canvas.cbar{width:100%;height:34px;margin:2px 0 4px;image-rendering:auto;background:transparent} .t .d{font-weight:400;color:#777;margin-left:6px}
+.wrap{position:relative} .mark{position:absolute;pointer-events:none;display:none}
+canvas,img.p{width:100%;display:block;background:#222;image-rendering:pixelated} img.p{cursor:crosshair;image-rendering:auto}
+.flag{color:var(--warn);font-weight:700} #msg{color:var(--warn);padding:0 16px;min-height:1em}
+@media (max-width:700px){#grid{grid-template-columns:1fr!important}}
+</style>
+<header><h1>TomoHub</h1>
+ <label>projection <input id=slider type=range min=0 max=0 value=0> <input id=num type=number min=0 style="width:5em"></label>
+ <span id=ang></span>
+ <span id=gcur title="the global slice cursor: every Slice viewer (and Ortho view) with its 'global' box ticked follows these sliders"><span style="color:#777">slices</span>
+  <label>z <input id=gz type=range min=0 max=0 value=0 style="width:7em"><span id=gzn style="display:inline-block;min-width:3em"></span></label><label>y <input id=gy type=range min=0 max=0 value=0 style="width:7em"><span id=gyn style="display:inline-block;min-width:3em"></span></label><label>x <input id=gx type=range min=0 max=0 value=0 style="width:7em"><span id=gxn style="display:inline-block;min-width:3em"></span></label></span>
+ <label>mode <select id=mode></select></label><label>flat <select id=flat></select></label>
+ <label>add <select id=add><option value="">panel…</option><option>projection</option><option>sinogram</option><option>frame_stats</option><option>centre</option><option>slice</option><option value=viewer>slice viewer (3 planes)</option><option value=reproj>projection error</option><option value=spectrum>spectrum</option><option value=slice_error>per-slice difference</option><option value=ortho>3D orthoslices</option><option value=volume3d>3D volume</option><option value=movie>movie</option></select></label>
+ <label>columns <select id=cols></select></label>
+ <button id=undo>undo</button></header>
+<div id=status></div><div id=msg></div><div id=grid></div>
+<script type=module>
+const $ = id => document.getElementById(id);
+const MODES = ['counts','corrected','attenuation'], FLATS = ['mean','leading','trailing'];
+for (const [id, v] of [['mode', MODES], ['flat', FLATS]]) for (const m of v) $(id).add(new Option(m, m));
+let S = null, version = -1, sig = '', seq = 0;
+const CID = Math.random().toString(36).slice(2);            // this page load: tile requests are ranked per page, not across tabs
+const tile = {};                                    // per panel: {inflight, pending, lut}
+const luts = {};
+// what breaks in this browser is reported to the server (client_errors.log in the workspace), because nobody else can see this page's console
+{ let sent = 0; const rep = m => { if (sent++ < 20) { try { navigator.sendBeacon('clientlog', JSON.stringify({m: String(m).slice(0, 600), url: location.href, panels: S && S.scene ? Object.fromEntries(Object.entries(S.scene.panels).map(([k, p]) => [k, p.type])) : null})); } catch (e) {} } };
+  addEventListener('error', e => rep(`error: ${e.message} at ${e.filename}:${e.lineno}:${e.colno}`)); addEventListener('unhandledrejection', e => rep(`unhandled rejection: ${e.reason && (e.reason.stack || e.reason.message || e.reason)}`)); }
+const say = t => { $('msg').textContent = t || ''; if (t) setTimeout(() => { if ($('msg').textContent === t) $('msg').textContent = ''; }, 6000); };
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: 'POST', body: JSON.stringify(body)} : {});
+  const j = await r.json();
+  if (!r.ok) { say(`${j.code}: ${j.message} — ${j.hint}`); throw new Error(j.code); }
+  return j;
+}
+const patch = (p, note) => api('apply', {patch: p, note}).then(refresh).catch(() => {});
+
+async function getLut(name) {
+  if (!luts[name]) luts[name] = new Uint8Array(await (await fetch('lut/' + name)).arrayBuffer());
+  return luts[name];
+}
+
+// ---- projection canvases: ack-gated, latest-wins (one request in flight per panel; movement in between collapses into one)
+async function requestTile(pid, i) {
+  const t = tile[pid] ||= {inflight: false, pending: null};
+  if (t.inflight) { t.pending = i; return; }
+  t.inflight = true;
+  try {
+    const g = S.scene.global, mine = seq = Math.max(seq + 1, Date.now());   // clock-based: a reloaded page or second tab must outrank the stale numbers the server remembers
+    const r = await fetch(`tile?panel=${pid}&cid=${CID}&seq=${mine}&i=${i}&mode=${g.mode}&flat=${g.flat}`);
+    if (r.status === 200) {
+      const w = +r.headers.get('X-W'), h = +r.headers.get('X-H'), u8 = new Uint8Array(await r.arrayBuffer());
+      const lut = await getLut(S.scene.panels[pid].params.colormap);
+      const c = $('c' + pid); if (c) {
+        c.width = w; c.height = h; const ctx = c.getContext('2d'), im = ctx.createImageData(w, h);
+        for (let k = 0, j = 0; k < u8.length; k++, j += 4) { const v = u8[k] * 3; im.data[j] = lut[v]; im.data[j+1] = lut[v+1]; im.data[j+2] = lut[v+2]; im.data[j+3] = 255; }
+        ctx.putImageData(im, 0, 0); showRange(pid, [+r.headers.get('X-Lo'), +r.headers.get('X-Hi')]);
+        $('i' + pid).innerHTML = `projection ${i}  range ${(+r.headers.get('X-Lo')).toPrecision(4)} … ${(+r.headers.get('X-Hi')).toPrecision(4)} ` + (r.headers.get('X-Selected') === '1' ? '' : '<span class=flag>EXCLUDED</span>');
+      }
+    }
+  } finally {
+    t.inflight = false;
+    if (t.pending !== null) { const n = t.pending; t.pending = null; requestTile(pid, n); }
+  }
+}
+
+function build() {
+  const g = $('grid'); g.innerHTML = ''; g.style.gridTemplateColumns = `repeat(${S.scene.layout.columns}, minmax(0,1fr))`;
+  for (const [pid, p] of Object.entries(S.scene.panels)) {
+    const d = document.createElement('div'); d.className = 'card'; d.id = 'card' + pid;
+    d.style.gridRow = `${p.grid.row + 1} / span ${p.grid.h}`; d.style.gridColumn = `${p.grid.col + 1} / span ${p.grid.w}`;
+    const cms = ['gray','viridis','magma','inferno','cividis','coolwarm','RdBu_r'].map(c => `<option${c === p.params.colormap ? ' selected' : ''}>${c}</option>`).join('');
+    d.innerHTML = `<div class=bar><span class=drag draggable=true data-drag=${pid} title="drag onto another panel to move it">⠿</span><span class=t data-title=${pid} title="double-click to give this panel a label"></span><button data-rm=${pid} title="close this panel">×</button><span class=brk></span>` +
+      `<select data-w=${pid} title="width in columns"></select><select data-h=${pid} title="height in rows"></select>` +
+      (p.type === 'sinogram' || p.type === 'centre' ? `row <input type=number min=0 style="width:5em" data-row=${pid}>` : '') +
+      (p.type === 'projection' || p.type === 'sinogram' || p.type === 'slice' || p.type === 'viewer' ? `<span class=rng title="colour range; edit to set it (for every panel in the same range group)">` +
+         `<input type=number step=any id="rl${pid}" data-rng=${pid} style="width:6.5em"> … <input type=number step=any id="rh${pid}" data-rng=${pid} style="width:6.5em">` +
+         ` <button data-auto=${pid} title="automatic range">auto</button> <span class=lk>range</span><select data-grp="${pid}:range" title="range group: panels in one group share the range"></select></span>` : '') +
+      (p.type === 'projection' || p.type === 'viewer' ? `<label class=lk title="show a colour bar with the scale"><input type=checkbox data-cb=${pid}> bar</label>` : '') +
+      (p.type === 'projection' ? `<label class=lk title="the committed Rotation centre, a dashed cyan line"><input type=checkbox data-sc=${pid}> centre</label>` : '') +
+      (p.type === 'reproj' ? `<select data-rec=${pid} title="Reconstruction"></select><select data-show=${pid} title="what to plot"><option value=views>per projection</option><option value=rows>per row</option><option value=columns>per column</option><option value=image>one projection</option></select>` +
+         `<select data-against=${pid} title="second Reconstruction drawn dashed"></select>` : '') +
+      (p.type === 'slice_error' ? `<select data-ab="${pid}:a" title="first Reconstruction (auto = the linked viewer's, else the second newest)"></select> − <select data-ab="${pid}:b" title="second Reconstruction"></select>` +
+         `<select data-metric=${pid} title="what to plot per slice"><option value=rms>RMS</option><option value=relative>relative</option><option value=correlation>correlation</option></select><select data-pv=${pid} title="the Slice viewer whose z cursor this follows and sets"></select>` : '') +
+      (p.type === 'ortho' ? `<select data-pv=${pid} title="the Slice viewer whose Cursor, colour range and zoom this shows"></select> <label class=lk title="follow the global slice sliders in the header"><input type=checkbox data-gcur=${pid}> global</label> <span class=lk>view</span><select data-grp="${pid}:camera" title="camera link group: 3D panels in one group turn together"></select> <button data-camreset=${pid} title="default view">reset view</button>` : '') +
+      (p.type === 'volume3d' ? `<select data-rec=${pid} title="Reconstruction or Fourier volume"></select><select data-mode=${pid} title="volume rendering or iso-surface"><option value=volume>volume</option><option value=iso>iso-surface</option></select>` +
+         ` opacity <input type=range min=0 max=1 step=0.05 style="width:6em" data-op=${pid}> threshold <input type=range min=0 max=0.95 step=0.05 style="width:6em" data-thr=${pid}> <span class=lk>view</span><select data-grp="${pid}:camera" title="camera link group: 3D panels in one group turn together"></select> <button data-camreset=${pid} title="default view">reset view</button>` : '') +
+      (p.type === 'movie' ? `<select data-mv=${pid} title="which movie"></select> <label class=lk><input type=checkbox data-loop=${pid}> loop</label> <button data-fs=${pid} title="play full screen">full screen</button> <a data-dl=${pid} style="font-size:12px" target=_blank rel=noopener title="open the file in a new tab">open</a> <a data-dd=${pid} style="font-size:12px" download title="save the file">download</a>` : '') +
+      (p.type === 'spectrum' ? `<select data-show=${pid} title="what to plot"><option value=power>power spectrum</option><option value=correlation>ring correlation</option></select>` +
+         `<input data-recs=${pid} style="width:9em" placeholder="r1,r2 (empty = all)" title="which Reconstructions, comma separated; empty = all finished (at most 6)"><select data-against=${pid} title="correlation: the reference Reconstruction"></select> <label class=lk title="remove the in-plane shift between the Reconstructions first"><input type=checkbox data-align=${pid}> align</label>` : '') +
+      (p.type === 'viewer' ? `<select data-rec=${pid} title="Reconstruction or Fourier volume"></select><select data-disp=${pid} title="show the Reconstruction, or its difference with another"><option value=a>image</option><option value=diff>minus</option><option value=curtain>curtain</option><option value=blink>blink</option><option value=checker>checker</option></select>` +
+         `<select data-against=${pid} title="the Reconstruction to subtract"></select> <span class=lk>cursor</span><select data-grp="${pid}:cursor" title="cursor link group: viewers in one group share the crosshair"></select>` +
+         `<label class=lk title="follow the global slice sliders in the header"><input type=checkbox data-gcur=${pid}> global</label> <span class=lk>zoom</span><select data-grp="${pid}:zoom" title="zoom link group: viewers in one group share zoom and pan"></select> <button data-fit=${pid} title="fit all three planes">fit</button>` : '') +
+      (p.type === 'slice' ? `<select data-axis=${pid}><option>z</option><option>y</option><option>x</option></select> <input type=number min=0 style="width:5em" data-idx=${pid} title="slice number (empty = the middle)">` : '') +
+      (p.type !== 'frame_stats' && p.type !== 'plot' && p.type !== 'centre' && p.type !== 'spectrum' && p.type !== 'slice_error' && p.type !== 'movie' ? `<select data-cm=${pid}>${cms}</select>` : '') + `</div>` + (p.type === 'slice' ? `<div class=sl><input type=range min=0 max=0 value=0 data-sl=${pid} title="slice"></div>` : '') +
+      ((p.type === 'projection' || p.type === 'viewer') ? `<canvas class=cbar data-cbar=${pid} style="display:none"></canvas>` : '') +
+      (p.type === 'viewer' ? `<div class=vmsg id="vm${pid}"></div><div class=vw id="vw${pid}"><div class=vcol>${vplane(pid, 'z')}</div><div class=vcol>${vplane(pid, 'y')}${vplane(pid, 'x')}</div></div>` :
+       p.type === 'projection' ? `<div class=wrap><canvas id="c${pid}"></canvas><div class=mark id="cm${pid}"></div></div><div id="i${pid}" style="font-size:12px"></div>` : (p.type === 'movie' ? `<div class=wrap><video data-vid=${pid} controls playsinline muted style="width:100%;display:none;background:#000"></video><img class=p data-gif=${pid} style="display:none"><div id="mi${pid}" style="font-size:12px;color:#888;padding:6px"></div></div>` : GL_OK && (p.type === 'ortho' || p.type === 'volume3d') ? `<div class=wrap><canvas data-gl=${pid} style="width:100%;aspect-ratio:4/3;display:block;background:#1c1c1e"></canvas><div id="gi${pid}" style="font-size:11px;color:#888;padding:2px 4px"></div></div>` : `<div class=wrap><img class=p id="m${pid}" alt="${p.type}" ${p.type === 'ortho' || p.type === 'volume3d' ? `data-cam=${pid} style="cursor:grab;touch-action:none"` : `data-click=${pid}`}><div class=mark id="k${pid}"></div></div>`));
+    g.appendChild(d);
+  }
+  for (const e of g.querySelectorAll('[data-rm]')) e.onclick = () => relayout(items => items.filter(x => x.pid !== e.dataset.rm), 'remove panel', {[e.dataset.rm]: null});
+  for (const e of g.querySelectorAll('[data-axis]')) e.onchange = () => patch({panels: {[e.dataset.axis]: {params: {axis: e.value, index: null}}}}, 'slice axis');
+  for (const e of g.querySelectorAll('[data-sl]')) {
+    e.oninput = () => { const n = document.querySelector(`[data-idx=${e.dataset.sl}]`); if (n) n.value = e.value; scrubSlice(e.dataset.sl, +e.value); };     // a picture only: no Scene change while dragging
+    e.onchange = () => patch({panels: {[e.dataset.sl]: {params: {index: +e.value}}}}, 'slice index');                                            // committed on release
+  }
+  for (const e of g.querySelectorAll('[data-idx]')) e.onchange = () => patch({panels: {[e.dataset.idx]: {params: {index: e.value === '' ? null : +e.value}}}}, 'slice index');
+  for (const e of g.querySelectorAll('[data-w]')) e.onchange = () => relayout(items => { items.find(x => x.pid === e.dataset.w).w = +e.value; return items; }, 'panel width');
+  for (const e of g.querySelectorAll('[data-h]')) e.onchange = () => relayout(items => { items.find(x => x.pid === e.dataset.h).h = +e.value; return items; }, 'panel height');
+  for (const e of g.querySelectorAll('[data-drag]')) {
+    const card = $('card' + e.dataset.drag);
+    e.ondragstart = ev => { ev.dataTransfer.setData('text/plain', e.dataset.drag); ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setDragImage(card, 20, 10); card.classList.add('dragging'); };
+    e.ondragend = () => { card.classList.remove('dragging'); for (const c of g.children) c.classList.remove('over'); };
+    card.ondragover = ev => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; card.classList.add('over'); };
+    card.ondragleave = () => card.classList.remove('over');
+    card.ondrop = ev => { ev.preventDefault(); card.classList.remove('over'); const from = ev.dataTransfer.getData('text/plain'), to = e.dataset.drag; if (from && from !== to) movePanel(from, to); };
+  }
+  for (const [pid, p] of Object.entries(S.scene.panels)) if (p.type === 'viewer') viewerAttach(pid);
+  for (const pid in pic) delete pic[pid];                    // the pictures' elements are new: load them again
+  for (const e of g.querySelectorAll('input[data-rng]')) if (e.id[1] === 'l') e.onchange = () => setRange(e.dataset.rng);
+  for (const e of g.querySelectorAll('input[data-rng]')) if (e.id[1] === 'h') e.onchange = () => setRange(e.dataset.rng);
+  for (const e of g.querySelectorAll('[data-auto]')) e.onclick = () => patch({panels: {[e.dataset.auto]: {params: {range: null}}}}, 'automatic range');
+  for (const e of g.querySelectorAll('[data-grp]')) e.onchange = () => { const [pid, key] = e.dataset.grp.split(':'); patch({panels: {[pid]: {link: {[key]: e.value === 'none' ? null : e.value}}}}, key + ' group'); };
+  for (const e of g.querySelectorAll('[data-rec]')) e.onchange = () => patch({panels: {[e.dataset.rec]: {params: {recon: e.value === '' ? null : e.value}}}}, 'reconstruction');
+  for (const e of g.querySelectorAll('[data-against]')) e.onchange = () => patch({panels: {[e.dataset.against]: {params: {against: e.value === '' ? null : e.value}}}}, 'compare with');
+  for (const e of g.querySelectorAll('[data-mv]')) e.onchange = () => patch({panels: {[e.dataset.mv]: {params: {movie: e.value === '' ? null : e.value}}}}, 'movie');
+  for (const e of g.querySelectorAll('[data-fs]')) e.onclick = () => { const v = document.querySelector(`video[data-vid="${e.dataset.fs}"]`) || document.querySelector(`img[data-gif="${e.dataset.fs}"]`); if (v && v.requestFullscreen) v.requestFullscreen().catch(() => {}); };
+  for (const e of g.querySelectorAll('[data-loop]')) e.onchange = () => patch({panels: {[e.dataset.loop]: {params: {loop: e.checked}}}}, 'loop');
+  for (const e of g.querySelectorAll('[data-gcur]')) e.onchange = () => { const pid = e.dataset.gcur, t = S.scene.panels[pid].type; patch({panels: {[pid]: {link: {cursor: e.checked ? 'global' : (t === 'viewer' ? 'vol' : null)}}}}, 'global slice cursor'); };
+  for (const e of g.querySelectorAll('[data-mode]')) e.onchange = () => patch({panels: {[e.dataset.mode]: {params: {mode: e.value}}}}, 'mode');
+  for (const e of g.querySelectorAll('[data-op]')) e.onchange = () => patch({panels: {[e.dataset.op]: {params: {opacity: +e.value}}}}, 'opacity');
+  for (const e of g.querySelectorAll('[data-thr]')) e.onchange = () => patch({panels: {[e.dataset.thr]: {params: {threshold: +e.value}}}}, 'threshold');
+  for (const e of g.querySelectorAll('[data-camreset]')) e.onclick = () => patch({panels: {[e.dataset.camreset]: {params: {camera: null}}}}, 'reset view');
+  for (const e of g.querySelectorAll('img[data-cam]')) camAttach(e.dataset.cam, e);
+  for (const e of g.querySelectorAll('[data-align]')) e.onchange = () => patch({panels: {[e.dataset.align]: {params: {align: e.checked}}}}, 'align');
+  for (const e of g.querySelectorAll('[data-ab]')) e.onchange = () => { const [pid, k] = e.dataset.ab.split(':'); patch({panels: {[pid]: {params: {[k]: e.value === '' ? null : e.value}}}}, 'reconstruction'); };
+  for (const e of g.querySelectorAll('[data-metric]')) e.onchange = () => patch({panels: {[e.dataset.metric]: {params: {metric: e.value}}}}, 'metric');
+  for (const e of g.querySelectorAll('[data-pv]')) e.onchange = () => patch({panels: {[e.dataset.pv]: {params: {viewer: e.value === '' ? null : e.value}}}}, 'linked viewer');
+  for (const e of g.querySelectorAll('[data-recs]')) e.onchange = () => { const ids = e.value.split(/[ ,]+/).filter(Boolean); patch({panels: {[e.dataset.recs]: {params: {recons: ids.length ? ids : null}}}}, 'reconstructions'); };
+  for (const e of g.querySelectorAll('[data-show]')) e.onchange = () => patch({panels: {[e.dataset.show]: {params: {show: e.value}}}}, 'show');
+  for (const e of g.querySelectorAll('[data-disp]')) e.onchange = () => patch({panels: {[e.dataset.disp]: {params: {display: e.value, range: null, ...(e.value === 'diff' ? {colormap: 'coolwarm'} : S.scene.panels[e.dataset.disp].params.display === 'diff' ? {colormap: 'gray'} : {})}, link: {range: e.value === 'diff' ? null : 'vol'}}}}, 'display');
+  for (const e of g.querySelectorAll('[data-sc]')) e.onchange = () => patch({panels: {[e.dataset.sc]: {params: {show_centre: e.checked}}}}, 'show rotation centre');
+  for (const e of g.querySelectorAll('[data-cb]')) e.onchange = () => patch({panels: {[e.dataset.cb]: {params: {colorbar: e.checked}}}}, 'colour bar');
+  for (const e of g.querySelectorAll('[data-title]')) e.ondblclick = () => { const cur = S.scene.panels[e.dataset.title].label || ''; const v = prompt('Label for ' + e.dataset.title + ' (empty = automatic)', cur); if (v !== null) patch({panels: {[e.dataset.title]: {label: v.trim() === '' ? null : v.trim()}}}, 'label'); };
+  for (const e of g.querySelectorAll('[data-fit]')) e.onclick = () => vfitAll(e.dataset.fit);
+  for (const e of g.querySelectorAll('[data-cm]')) e.onchange = () => patch({panels: {[e.dataset.cm]: {params: {colormap: e.value}}}}, 'colormap');
+  for (const e of g.querySelectorAll('[data-row]')) e.onchange = () => patch({panels: {[e.dataset.row]: {params: {row: e.value === '' ? null : +e.value}}}}, 'row');
+  for (const e of g.querySelectorAll('img[data-click]')) e.onclick = ev => {
+    const b = e.getBoundingClientRect();
+    api('click', {panel: e.dataset.click, fx: (ev.clientX - b.left) / b.width, fy: (ev.clientY - b.top) / b.height}).then(refresh).catch(() => {});
+  };
+}
+
+// ---- layout: panels flow in reading order and are packed first-fit (no holes), like a CSS grid with dense packing
+function pack(items, cols) {
+  const used = new Set(), out = {}, free = (r, c, w, h) => { for (let dr = 0; dr < h; dr++) for (let dc = 0; dc < w; dc++) if (used.has((r + dr) + ',' + (c + dc))) return false; return true; };
+  for (const it of items) {
+    const w = Math.min(it.w, cols), h = it.h;
+    let r = 0, c = 0;
+    for (;; c++) { if (c + w > cols) { c = 0; r++; } if (free(r, c, w, h)) break; }
+    for (let dr = 0; dr < h; dr++) for (let dc = 0; dc < w; dc++) used.add((r + dr) + ',' + (c + dc));
+    out[it.pid] = {row: r, col: c, w, h};
+  }
+  return out;
+}
+function relayout(mutate, note, extra = {}, cols = S.scene.layout.columns) {
+  const items = Object.entries(S.scene.panels).sort(([, a], [, b]) => a.grid.row - b.grid.row || a.grid.col - b.grid.col).map(([pid, p]) => ({pid, w: p.grid.w, h: p.grid.h}));
+  const grids = pack(mutate(items), cols), panels = {...extra};
+  for (const [pid, g] of Object.entries(grids)) { const o = S.scene.panels[pid].grid; if (o.row !== g.row || o.col !== g.col || o.w !== g.w || o.h !== g.h) panels[pid] = {grid: g}; }
+  const body = {panels}; if (cols !== S.scene.layout.columns) body.layout = {columns: cols};
+  if (Object.keys(panels).length || body.layout) return patch(body, note);
+}
+function movePanel(from, to) {                        // `from` takes the place of `to` in the reading order
+  relayout(items => { const a = items.findIndex(x => x.pid === from), b = items.findIndex(x => x.pid === to), [it] = items.splice(a, 1); items.splice(b, 0, it); return items; }, 'move panel');
+}
+function paintLayout() {                              // selects that show a panel's size, colormap and row (unless being edited)
+  const cols = S.scene.layout.columns;
+  const setSel = (e, opts, v) => { if (document.activeElement === e) return; if (e.dataset.n !== String(opts)) { e.innerHTML = Array.from({length: opts}, (_, k) => `<option>${k + 1}</option>`).join(''); e.dataset.n = opts; } e.value = v; };
+  for (const e of document.querySelectorAll('[data-w]')) setSel(e, cols, S.scene.panels[e.dataset.w].grid.w);
+  for (const e of document.querySelectorAll('[data-h]')) setSel(e, 4, S.scene.panels[e.dataset.h].grid.h);
+  setSel($('cols'), 6, cols);
+  const allRecs = (S.reconstructions || []).filter(r => r.state === 'done'), recOnly = allRecs.filter(r => r.kind !== 'fourier');
+  const fillRec = (e, none) => { const pid0 = e.dataset.rec || e.dataset.against, only = pid0 && ['viewer', 'volume3d'].includes(S.scene.panels[pid0].type) ? allRecs : recOnly, ids = only.map(r => r.id), key = none + ids.join();
+    if (e.dataset.opts !== key) { e.innerHTML = `<option value="">${none}</option>` + only.map(r => `<option value="${r.id}">${r.kind === 'fourier' ? `${r.id}  Fourier of ${r.source}` : `${r.id}  c=${r.centre ?? ''} ${r.filter ?? ''}`}</option>`).join(''); e.dataset.opts = key; } };
+  for (const e of document.querySelectorAll('[data-rec]')) if (document.activeElement !== e) { fillRec(e, 'newest'); e.value = S.scene.panels[e.dataset.rec].params.recon ?? ''; }
+  for (const e of document.querySelectorAll('[data-gcur]')) e.checked = ((S.scene.panels[e.dataset.gcur].link || {}).cursor === 'global');
+  for (const e of document.querySelectorAll('[data-mode]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.mode].params.mode;
+  for (const e of document.querySelectorAll('[data-op]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.op].params.opacity;
+  for (const e of document.querySelectorAll('[data-thr]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.thr].params.threshold;
+  for (const e of document.querySelectorAll('[data-align]')) e.checked = !!S.scene.panels[e.dataset.align].params.align;
+  for (const e of document.querySelectorAll('[data-ab]')) if (document.activeElement !== e) { const [pid, k] = e.dataset.ab.split(':'), key = 'ab' + recOnly.map(r => r.id).join(); if (e.dataset.opts !== key) { e.innerHTML = '<option value="">auto</option>' + recOnly.map(r => `<option value="${r.id}">${r.id}</option>`).join(''); e.dataset.opts = key; } e.value = S.scene.panels[pid].params[k] ?? ''; }
+  for (const e of document.querySelectorAll('[data-metric]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.metric].params.metric;
+  for (const e of document.querySelectorAll('[data-pv]')) if (document.activeElement !== e) { const vids = Object.keys(S.scene.panels).filter(q => S.scene.panels[q].type === 'viewer'), key = 'pv' + vids.join(); if (e.dataset.opts !== key) { e.innerHTML = '<option value="">(no viewer)</option>' + vids.map(q => `<option value="${q}">${q}</option>`).join(''); e.dataset.opts = key; } e.value = S.scene.panels[e.dataset.pv].params.viewer ?? ''; }
+  for (const e of document.querySelectorAll('[data-recs]')) if (document.activeElement !== e) e.value = (S.scene.panels[e.dataset.recs].params.recons || []).join(',');
+  for (const e of document.querySelectorAll('[data-show]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.show].params.show;
+  for (const e of document.querySelectorAll('[data-against]')) { const pp = S.scene.panels[e.dataset.against], p = pp.params; e.style.display = (pp.type === 'reproj' ? p.show !== 'image' : pp.type === 'spectrum' ? p.show === 'correlation' : p.display !== 'a') ? '' : 'none'; if (document.activeElement !== e) { fillRec(e, '(choose)'); e.value = p.against ?? ''; } }
+  for (const e of document.querySelectorAll('[data-disp]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.disp].params.display;
+  for (const e of document.querySelectorAll('[data-sc]')) e.checked = S.scene.panels[e.dataset.sc].params.show_centre !== false;
+  for (const e of document.querySelectorAll('[data-cb]')) e.checked = !!S.scene.panels[e.dataset.cb].params.colorbar;
+  for (const e of document.querySelectorAll('[data-cm]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.cm].params.colormap;
+  for (const e of document.querySelectorAll('[data-axis]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.axis].params.axis;
+  for (const e of document.querySelectorAll('[data-idx]')) if (document.activeElement !== e) { const inf = pic[e.dataset.idx] && pic[e.dataset.idx].info; e.value = S.scene.panels[e.dataset.idx].params.index ?? (inf && inf.index) ?? ''; }
+  for (const e of document.querySelectorAll('[data-row]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.row].params.row ?? '';
+  for (const pid of Object.keys(S.scene.panels)) if (lastRange[pid]) showRange(pid, lastRange[pid]);
+}
+
+function autoLabel(pid, p) {                          // what a panel shows, in words
+  const g = S.scene.global, prm = p.params, recs = S.reconstructions || [], rc = id => { const r = recs.find(x => x.id === id); return r ? (r.kind === 'fourier' ? `${id} (Fourier of ${r.source})` : `${id} (centre ${r.centre}, ${r.filter})`) : id; };
+  const newest = () => { const d = recs.filter(r => r.state === 'done' && r.kind !== 'fourier'); return d.length ? d[d.length - 1].id : null; };
+  switch (p.type) {
+    case 'projection': return `projection ${g.projection} · ${g.mode} · ${g.flat} flat`;
+    case 'sinogram': return `sinogram, row ${prm.row} · ${g.mode}` + (prm.projection_stride > 1 ? ` · every ${prm.projection_stride}` : '');
+    case 'frame_stats': return `frame statistics · ${prm.keys.join(', ')}`;
+    case 'centre': return prm.method === 'mirror' ? 'rotation centre: opposite projections' : `rotation centre: sweep, row ${prm.row ?? 'middle'}`;
+    case 'slice': return `slice ${prm.axis} · ${rc(prm.recon || newest()) || 'no reconstruction yet'}`;
+    case 'reproj': { const a = prm.recon || (() => { const d = recs.filter(r => r.reprojection && r.reprojection.state === 'done'); return d.length ? d[d.length - 1].id : null; })();
+      return `projection error · ${a || 'no re-projection yet'}` + ({views: ', per projection', rows: ', per row', columns: ', per column', image: `, projection ${prm.view ?? g.projection}`}[prm.show] || '') + (prm.against && prm.show !== 'image' ? ` vs ${prm.against}` : ''); }
+    case 'slice_error': return `per-slice ${prm.metric} · ${prm.a && prm.b ? prm.a + ' − ' + prm.b : 'two reconstructions'}` + (prm.viewer ? ` · follows ${prm.viewer}` : '');
+    case 'movie': return `movie ${prm.movie || '(newest)'}`;
+    case 'ortho': return `3D orthoslices · ${prm.viewer ? 'of ' + prm.viewer : rc(prm.recon || newest()) || 'no reconstruction yet'}`;
+    case 'volume3d': return `3D ${prm.mode === 'iso' ? 'iso-surface' : 'volume rendering'} · ${rc(prm.recon || newest()) || 'no reconstruction yet'}`;
+    case 'spectrum': return (prm.show === 'correlation' ? 'ring correlation' : 'power spectrum') + ` · ${prm.recons ? prm.recons.join(', ') : 'all reconstructions'}` + (prm.show === 'correlation' ? ` vs ${prm.against || 'the first'}` : '');
+    case 'viewer': { const a = prm.recon || newest(); return prm.display === 'diff' ? `${rc(a)} − ${prm.against || '?'}  (difference)` : (a ? rc(a) : 'no reconstruction yet'); }
+    default: return p.type;
+  }
+}
+function paintTitles() {
+  for (const e of document.querySelectorAll('[data-title]')) { const pid = e.dataset.title, p = S.scene.panels[pid]; if (!p) continue;
+    e.innerHTML = `<b>${pid}</b><span class=d></span>`; e.lastChild.textContent = p.label || autoLabel(pid, p); e.style.fontWeight = 400; }
+}
+function cbarPaint(pid) {                             // the colour bar with its scale, only when the panel's checkbox is on
+  const cv = document.querySelector(`[data-cbar="${pid}"]`), p = S && S.scene.panels[pid]; if (!cv || !p) return;
+  if (!p.params.colorbar || !lastRange[pid]) { cv.style.display = 'none'; return; }
+  cv.style.display = 'block'; const w = Math.max(100, cv.clientWidth), h = 34, dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  getLut(p.params.colormap).then(lut => {
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+    const x0 = 8, x1 = w - 8, [lo, hi] = lastRange[pid];
+    for (let x = x0; x < x1; x++) { const i = Math.round((x - x0) / (x1 - x0) * 255) * 3; ctx.fillStyle = `rgb(${lut[i]},${lut[i+1]},${lut[i+2]})`; ctx.fillRect(x, 2, 1.5, 12); }
+    ctx.strokeStyle = '#888'; ctx.strokeRect(x0 - .5, 1.5, x1 - x0 + 1, 12);
+    ctx.fillStyle = getComputedStyle(document.body).color; ctx.font = '11px system-ui'; ctx.textBaseline = 'top';
+    for (let k = 0; k <= 4; k++) { const x = x0 + (x1 - x0) * k / 4, v = lo + (hi - lo) * k / 4; ctx.fillRect(x - .5, 14, 1, 3); ctx.textAlign = k === 0 ? 'left' : k === 4 ? 'right' : 'center'; ctx.fillText(+v.toPrecision(3), x, 19); }
+  });
+}
+
+function setRange(pid) {                              // both fields -> a manual range for the panel (and its group)
+  const lo = parseFloat($('rl' + pid).value), hi = parseFloat($('rh' + pid).value);
+  if (!(lo < hi)) { say('range: min must be smaller than max'); showRange(pid, lastRange[pid]); return; }
+  patch({panels: {[pid]: {params: {range: [lo, hi]}}}}, 'range');
+}
+const lastRange = {};
+function showRange(pid, r) {                          // the range a panel actually draws with, unless the person is typing in it
+  const man = S && S.scene.panels[pid] && S.scene.panels[pid].params.range;
+  if (Array.isArray(man)) r = man;                     // a manual range is what the state says, never a stale picture's header
+  if (!r) return; lastRange[pid] = r; cbarPaint(pid);
+  for (const [id, v] of [['rl', r[0]], ['rh', r[1]]]) { const e = $(id + pid); if (e && document.activeElement !== e) e.value = +(+v).toPrecision(7); }
+}
+function paintGroups() {                              // group selectors list the groups in use for their kind plus one free name
+  const names = {};
+  for (const key of ['range', 'cursor', 'zoom', 'camera']) {
+    const used = [...new Set(Object.values(S.scene.panels).map(p => (p.link || {})[key]).filter(Boolean))];
+    for (let n = 0; ; n++) if (!used.includes('g' + n)) { used.push('g' + n); break; }
+    names[key] = used.sort();
+  }
+  for (const e of document.querySelectorAll('[data-grp]')) {
+    const [pid, key] = e.dataset.grp.split(':'), cur = (S.scene.panels[pid].link || {})[key] || 'none', used = names[key];
+    if (e.dataset.opts !== used.join()) { e.innerHTML = ['none', ...used].map(x => `<option>${x}</option>`).join(''); e.dataset.opts = used.join(); }
+    e.value = cur;
+  }
+}
+
+function paint() {                                    // redraw the content of every panel for the current state
+  const g = S.scene.global, n = S.scan ? S.scan.n_projections : 0;
+  $('slider').max = $('num').max = Math.max(0, n - 1); $('slider').value = $('num').value = g.projection;
+  $('mode').value = g.mode; $('flat').value = g.flat;
+  $('ang').textContent = S.scan && S.scan.angles ? `${(S.scan.angles.first + (S.scan.angles.last - S.scan.angles.first) * g.projection / Math.max(1, n - 1)).toFixed(2)}°` : '';
+  const jobs = S.jobs.map(j => `${j.kind} ${j.done}/${j.total}`).join(', ');
+  $('status').innerHTML = (S.scan ? `${S.scan.name}: ${n} projections, ${S.scan.detector_shape.join('×')}, selection ${S.scan.selection.n_selected}/${n}, mask ${S.scan.detector_mask.pixels} px + ${S.scan.detector_mask.regions} regions` : 'no scan loaded — ask the agent to open_scan and apply sources.scan')
+    + (S.scan_proposed ? ' <b>(proposed layout, not yet confirmed)</b>' : '') + (jobs ? ` · running: ${jobs}` : '') + S.warnings.map(w => ` · <b>${w}</b>`).join('') + ` · RSS ${S.process_rss_gb} GB`;
+  for (const [pid, p] of Object.entries(S.scene.panels)) {
+    if (p.type === 'projection') requestTile(pid, g.projection);
+    else if (p.type === 'viewer') viewerPaint(pid, p);
+    else if (p.type === 'movie') moviePaint(pid, p);
+    else if (GL_OK && (p.type === 'ortho' || p.type === 'volume3d')) glPaint(pid);
+    else loadPicture(pid, p, g);
+  }
+  paintLayout(); paintGroups(); paintTitles(); gcurPaint();
+  for (const pid of Object.keys(S.scene.panels)) cbarPaint(pid);
+  const rc = S.scan && S.scan.rotation_centre, W = S.scan && S.scan.detector_shape[1];       // the committed Rotation centre, drawn over every projection
+  for (const [pid, p] of Object.entries(S.scene.panels)) { const m = $('cm' + pid); if (!m) continue;
+    if (!rc || !W || p.params.show_centre === false) { m.style.display = 'none'; continue; }
+    Object.assign(m.style, {display: 'block', left: ((rc.column + 0.5) / W * 100) + '%', top: 0, height: '100%', width: 0, borderLeft: '1px dashed #00e5ff'}); m.title = `rotation centre ${rc.column}`; }
+  updateMarks(g.projection);
+}
+
+// ---- 3D panels (Ortho view, Volume panel): drawn on the server; dragging turns the view. While dragging, small pictures are requested ack-gated (one in flight, the newest
+// camera wins); on release the camera is saved in the Scene, which reloads the full-size picture.
+function camAttach(pid, im) {
+  let drag = null, inflight = false, pending = null, saveT = 0;
+  const cur = () => ({azimuth: 35, elevation: 25, zoom: 1, ...((S.scene.panels[pid].params || {}).camera || {})});
+  const preview = async () => {
+    if (inflight) return; inflight = true;
+    try { while (pending) { const c = pending; pending = null; const card = $('card' + pid); if (!card) return;
+      const w = Math.max(320, Math.round(card.clientWidth - 12)) >> 1, h = Math.round(Math.max(240, card.clientWidth * 0.75)) >> 1;
+      const r = await fetch(`panel/${pid}.png?w=${w}&h=${h}&line=0&cam=${c.azimuth},${c.elevation},${c.zoom}`);
+      if (r.ok) { const blob = await r.blob(), old = im.src; im.src = URL.createObjectURL(blob); if (old.startsWith('blob:')) URL.revokeObjectURL(old); if (pic[pid]) pic[pid].key = null; } } }
+    finally { inflight = false; }
+  };
+  const save = c => patch({panels: {[pid]: {params: {camera: {azimuth: Math.round(c.azimuth * 10) / 10, elevation: Math.round(c.elevation * 10) / 10, zoom: Math.round(c.zoom * 1000) / 1000}}}}}, 'camera');
+  im.draggable = false; im.ondragstart = ev => ev.preventDefault();                  // a dragged <img> would start the browser's own image drag and cancel the pointer events
+  im.onpointerdown = ev => { im.setPointerCapture(ev.pointerId); drag = {x: ev.clientX, y: ev.clientY, c: cur()}; im.style.cursor = 'grabbing'; };
+  im.onpointermove = ev => { if (!drag) return; const c = {...drag.c, azimuth: drag.c.azimuth - (ev.clientX - drag.x) * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + (ev.clientY - drag.y) * 0.5))};
+    drag.now = c; pending = c; preview(); };
+  im.onpointerup = im.onpointercancel = () => { im.style.cursor = 'grab'; if (drag && drag.now) save(drag.now); drag = null; };
+  im.onwheel = ev => { ev.preventDefault(); const c = cur(), z = Math.max(0.1, Math.min(20, c.zoom * Math.exp(-ev.deltaY * 0.0015))); const n = {...c, zoom: z};
+    S.scene.panels[pid].params.camera = n; pending = n; preview(); clearTimeout(saveT); saveT = setTimeout(() => save(n), 350); };
+  im.ondblclick = () => patch({panels: {[pid]: {params: {camera: null}}}}, 'reset view');
+}
+
+// ---- sinogram / statistics pictures: the picture is drawn without the current-projection marker; the marker is an overlay moved
+// by the slider, so scrubbing never reloads the picture. The picture reloads only when something it shows changes.
+const pic = window.pic = {};                                       // pid -> {key, seq, axes}
+async function loadPicture(pid, p, g) {
+  const c = $('card' + pid), im = $('m' + pid); if (!im) return;
+  const w = Math.max(320, Math.round(c.clientWidth - 12)), h = Math.round(Math.max(240, c.clientWidth * 0.75));
+  const key = JSON.stringify([p, g.mode, g.flat, S.scan && [S.scan.selection, S.scan.detector_mask], S.jobs.length ? Date.now() >> 10 : 0, w, p.type === 'reproj' && p.params.show === 'image' && p.params.view == null ? g.projection : 0,
+                              p.type === 'reproj' ? JSON.stringify((S.reconstructions || []).map(r => r.reprojection && r.reprojection.state)) : 0,
+                              (p.type === 'spectrum' || p.type === 'slice_error') ? JSON.stringify((S.reconstructions || []).map(r => r.id + r.state)) : 0,
+                              (p.type === 'ortho') && p.params.viewer && S.scene.panels[p.params.viewer] ? JSON.stringify(S.scene.panels[p.params.viewer].params) : p.type === 'slice_error' && p.params.viewer && S.scene.panels[p.params.viewer] ? JSON.stringify([S.scene.panels[p.params.viewer].params.recon, S.scene.panels[p.params.viewer].params.against, S.scene.panels[p.params.viewer].params.display]) : 0]);
+  const st = pic[pid] ||= {key: null, seq: 0, axes: null};
+  if (st.key === key) return;
+  st.key = key; const mine = ++st.seq;
+  const r = await fetch(`panel/${pid}.png?w=${w}&h=${h}&line=0`);
+  if (!r.ok || mine !== st.seq) return;
+  const blob = await r.blob(); if (mine !== st.seq) return;
+  st.axes = JSON.parse(r.headers.get('X-Axes') || '{}'); st.info = JSON.parse(r.headers.get('X-Info') || '{}'); syncSlider(pid); if (p.type === 'sinogram' || p.type === 'slice') showRange(pid, JSON.parse(r.headers.get('X-Range') || 'null'));
+  const old = im.src; im.src = URL.createObjectURL(blob); if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+  updateMarks(S.scene.global.projection);
+  if (!Object.keys(st.axes).length) setTimeout(() => { st.key = null; if (S && S.scene.panels[pid]) loadPicture(pid, S.scene.panels[pid], S.scene.global); }, 1000);   // a 'computing…' message, not the plot: look again
+}
+function syncSlider(pid) {                           // the slice panel's slider follows the picture: its length and the index it shows (unless it is being dragged)
+  const e = document.querySelector(`[data-sl="${pid}"]`), inf = pic[pid] && pic[pid].info;
+  if (!e || !inf || inf.n === undefined || document.activeElement === e) return;
+  e.max = inf.n - 1; e.value = inf.index;
+  const n = document.querySelector(`[data-idx="${pid}"]`); if (n && document.activeElement !== n) n.value = inf.index;
+}
+const scrubState = {};
+async function scrubSlice(pid, idx) {                 // ack-gated, latest-wins, like the projection slider: one picture in flight per panel
+  const s = scrubState[pid] ||= {inflight: false, pending: null};
+  if (s.inflight) { s.pending = idx; return; }
+  s.inflight = true;
+  try {
+    const c = $('card' + pid), im = $('m' + pid); if (!c || !im) return;
+    const r = await fetch(`panel/${pid}.png?w=${Math.max(320, Math.round(c.clientWidth - 12))}&h=400&line=0&index=${idx}`);
+    if (r.ok) { const blob = await r.blob(), old = im.src; im.src = URL.createObjectURL(blob); if (old.startsWith('blob:')) URL.revokeObjectURL(old); }
+  } finally {
+    s.inflight = false;
+    if (s.pending !== null) { const n = s.pending; s.pending = null; scrubSlice(pid, n); }
+  }
+}
+function updateMarks(cur0) {
+  if (!S) return;
+  for (const [pid, p] of Object.entries(S.scene.panels)) {
+    const k = $('k' + pid), st = pic[pid], a = st && st.axes && st.axes[p.type === 'sinogram' ? 'sino' : 'stats'];
+    if (!k) continue;
+    if (!a || (p.type !== 'sinogram' && p.type !== 'frame_stats' && p.type !== 'slice_error' && !(p.type === 'reproj' && p.params.show === 'views'))) { k.style.display = 'none'; continue; }
+    let cur = cur0;
+    if (p.type === 'slice_error') {                                 // the z cursor of the linked viewer, live
+      const vp = p.params.viewer && S.scene.panels[p.params.viewer], vs = vp && VW[p.params.viewer];
+      if (!vs || !vs.meta) { k.style.display = 'none'; continue; }
+      cur = vcursor(vs)[0];
+    }
+    const [x0, y0, x1, y1] = a.bbox, s = k.style;                   // figure fractions, y up
+    s.display = 'block';
+    if (p.type === 'sinogram') {                                    // horizontal line at projection `cur` (y axis)
+      const t = (cur - a.ylim[0]) / (a.ylim[1] - a.ylim[0]), top = 1 - (y0 + t * (y1 - y0));
+      Object.assign(s, {left: x0 * 100 + '%', width: (x1 - x0) * 100 + '%', top: top * 100 + '%', height: '0', borderTop: '1.5px solid #ffe600', boxShadow: '0 0 0 .5px #000'});
+    } else {                                                        // dashed vertical line at projection `cur` (x axis)
+      const t = (cur - a.xlim[0]) / (a.xlim[1] - a.xlim[0]), left = x0 + t * (x1 - x0);
+      Object.assign(s, {left: left * 100 + '%', width: '0', top: (1 - y1) * 100 + '%', height: (y1 - y0) * 100 + '%', borderLeft: '1.5px dashed #000'});
+    }
+  }
+}
+
+async function refresh() {
+  S = await api('state');
+  const s2 = JSON.stringify([S.scene.layout, Object.entries(S.scene.panels).map(([k, p]) => [k, p.type, p.grid])]);   // only the structure rebuilds; colormap, row, range, link only repaint
+  if (s2 !== sig) { sig = s2; build(); }
+  version = S.version; paint();
+}
+
+// ---- Slice viewer: three planes drawn in the browser from 16-bit tiles of a multi-resolution pyramid (ADR 0001).
+// Wheel zooms about the pointer, drag pans, click moves the crosshair (the Cursor), double-click fits; each plane has a slider for its own slice.
+// The tiles are dequantised and windowed here, so a colour-range or colormap change needs no request.
+const PL = {z: [0, 1, 2], y: [1, 0, 2], x: [2, 0, 1]};          // plane -> [fixed axis, vertical axis, horizontal axis], indices into [z, y, x]
+const VW = window.VW = {};                                                    // pid -> viewer state
+const TILE = 256, TILE_CACHE_MAX = 600, MAX_INFLIGHT = 6;                  // TILE = pyramid.TILE on the server
+const vplane = (pid, a) => `<div class=vplane data-vp="${pid}:${a}"><div class=vhead><b>${a}</b><input type=range min=0 max=0 value=0 data-vs="${pid}:${a}"><span data-vi="${pid}:${a}"></span></div><canvas data-vc="${pid}:${a}"></canvas></div>`;
+
+function vstate(pid) {
+  return VW[pid] ||= {rid: null, meta: null, cursor: null, views: {}, tiles: new Map(), want: [], inflight: 0, raf: 0, persist: 0, busy: 0, metaTimer: 0, size: {}, range: null, cmap: 'gray'};
+}
+function vgeom(vs, a) {                                           // plane sizes in level-0 voxels
+  const sh = vs.meta.shape, [f, v, h] = PL[a]; return {n: sh[f], H: sh[h], V: sh[v]};
+}
+function vfit(vs, a) {
+  const g = vgeom(vs, a), sz = vs.size[a] || {w: 400, h: 300};
+  return {scale: Math.min(sz.w / g.H, sz.h / g.V), cx: g.H / 2, cy: g.V / 2};
+}
+function vview(vs, a) { return vs.views[a] || vfit(vs, a); }
+
+function vgroup(pid, key) { const p = S && S.scene.panels[pid]; return p && p.link && p.link[key]; }
+function vlinked(pid, key) {                                      // the other viewers in this viewer's group of that kind
+  const g = vgroup(pid, key); if (!g) return [];
+  return Object.entries(S.scene.panels).filter(([q, p]) => q !== pid && p.type === 'viewer' && p.link && p.link[key] === g).map(([q]) => q);
+}
+function vsyncLinks(pid) {                                        // while the person interacts, the linked viewers follow at once (the Scene catches up when it is saved)
+  const vs = vstate(pid);
+  for (const q of vlinked(pid, 'cursor')) { const o = vstate(q); if (o.meta) { o.cursor = vs.cursor ? [...vs.cursor] : null; vsliders(q); vschedule(q); } }
+  for (const q of vlinked(pid, 'zoom')) { const o = vstate(q); o.views = JSON.parse(JSON.stringify(vs.views)); vschedule(q); }
+}
+function vfitAll(pid) { const vs = vstate(pid); vs.views = {}; vsyncLinks(pid); vschedule(pid); vpersist(pid); }
+function vclamp(vs, a, v) { const g = vgeom(vs, a); v.cx = Math.min(Math.max(v.cx, 0), g.H); v.cy = Math.min(Math.max(v.cy, 0), g.V); return v; }   // the view cannot be panned off the plane
+
+function viewerAttach(pid) {                                      // after the DOM was (re)built: handlers and sizes
+  const vs = vstate(pid), root = $('vw' + pid); if (!root) return;
+  vs.size = {};                                                   // new canvases: measure again
+  for (const a of ['z', 'y', 'x']) {
+    const cv = root.querySelector(`[data-vc="${pid}:${a}"]`), sl = root.querySelector(`[data-vs="${pid}:${a}"]`);
+    let drag = null;
+    cv.onwheel = ev => { ev.preventDefault(); if (!vs.meta) return;
+      const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top, w = vview(vs, a), f = Math.exp(-ev.deltaY * 0.0015), ns = Math.min(Math.max(w.scale * f, vfit(vs, a).scale * 0.5), 64);
+      const vx = w.cx + (px - r.width / 2) / w.scale, vy = w.cy + (py - r.height / 2) / w.scale;
+      vs.views[a] = vclamp(vs, a, {scale: ns, cx: vx - (px - r.width / 2) / ns, cy: vy - (py - r.height / 2) / ns}); vsyncLinks(pid); vschedule(pid); vpersist(pid); };
+    cv.onpointerdown = ev => { cv.setPointerCapture(ev.pointerId); drag = {x: ev.clientX, y: ev.clientY, moved: false, v: {...vview(vs, a)}};
+      if (vs.display === 'curtain') { const r = cv.getBoundingClientRect(); if (Math.abs(ev.clientX - r.left - (vs.split ?? 0.5) * r.width) < 9) drag.div = true; } };
+    cv.onpointermove = ev => { if (drag && drag.div) { const r = cv.getBoundingClientRect(); vs.split = Math.min(Math.max((ev.clientX - r.left) / r.width, 0), 1); vschedule(pid); return; }
+      if (!drag || !vs.meta) return; const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+      if (drag.moved) { vs.views[a] = vclamp(vs, a, {scale: drag.v.scale, cx: drag.v.cx - dx / drag.v.scale, cy: drag.v.cy - dy / drag.v.scale}); vsyncLinks(pid); vschedule(pid); } };
+    cv.onpointerup = ev => { if (drag && drag.div) { drag = null; vpersist(pid); return; }
+      if (!drag || !vs.meta) { drag = null; return; }
+      if (!drag.moved) {                                           // a click: move the crosshair to the voxel under the pointer
+        const r = cv.getBoundingClientRect(), w = vview(vs, a), [f, vv, hh] = PL[a], g = vgeom(vs, a), cur = vcursor(vs);
+        cur[hh] = Math.min(Math.max(Math.floor(w.cx + (ev.clientX - r.left - r.width / 2) / w.scale), 0), vs.meta.shape[hh] - 1);
+        cur[vv] = Math.min(Math.max(Math.floor(w.cy + (ev.clientY - r.top - r.height / 2) / w.scale), 0), vs.meta.shape[vv] - 1);
+        vs.cursor = cur; vsliders(pid); vsyncLinks(pid);
+      }
+      drag = null; vschedule(pid); vpersist(pid); };
+    cv.ondblclick = () => { delete vs.views[a]; vsyncLinks(pid); vschedule(pid); vpersist(pid); };
+    sl.oninput = () => { const cur = vcursor(vs); cur[PL[a][0]] = +sl.value; vs.cursor = cur; vsliders(pid, a); vsyncLinks(pid); vschedule(pid); };
+    sl.onchange = () => vpersist(pid);
+  }
+  if (!vs.ro) { vs.ro = new ResizeObserver(() => { for (const p of Object.keys(VW)) vresize(p); }); vs.ro.observe(document.getElementById('grid')); }
+  vresize(pid);
+}
+function vcursor(vs) { return vs.cursor ? [...vs.cursor] : vs.meta.shape.map(s => s >> 1); }
+function vfreq(vs, ax, i) {                                         // a Fourier volume's index as a frequency: (index - zero) / n cycles per voxel
+  const f = vs.meta.fourier, k = i - f.zero_index[ax], c = k * f.cycles_per_voxel_per_index[ax];
+  return `${k >= 0 ? '+' : ''}${k} (${c >= 0 ? '+' : ''}${c.toFixed(3)} c/vox)`;
+}
+function vsliders(pid, except) {                                  // sliders and index labels follow the cursor
+  if (S) updateMarks(S.scene.global.projection);
+  if (S && ((S.scene.panels[pid] || {}).link || {}).cursor === 'global' && vstate(pid).meta) gcurSet(vcursor(vstate(pid)));
+  const vs = vstate(pid), root = $('vw' + pid); if (!root || !vs.meta) return; const cur = vcursor(vs);
+  for (const a of ['z', 'y', 'x']) { const sl = root.querySelector(`[data-vs="${pid}:${a}"]`), g = vgeom(vs, a); sl.max = g.n - 1; if (a !== except) sl.value = cur[PL[a][0]];
+    root.querySelector(`[data-vi="${pid}:${a}"]`).textContent = vs.meta.fourier ? vfreq(vs, PL[a][0], cur[PL[a][0]]) : `${cur[PL[a][0]]}/${g.n - 1}`; }
+}
+function vresize(pid) {                                           // each canvas as tall as its plane needs at its width
+  const vs = vstate(pid), root = $('vw' + pid); if (!root || !vs.meta) return; const dpr = window.devicePixelRatio || 1;
+  for (const a of ['z', 'y', 'x']) { const cv = root.querySelector(`[data-vc="${pid}:${a}"]`), g = vgeom(vs, a), w = Math.max(100, Math.floor(cv.parentElement.clientWidth)), h = Math.max(40, Math.round(w * g.V / g.H));
+    if (!vs.size[a] || vs.size[a].w !== w || vs.size[a].h !== h) { vs.size[a] = {w, h}; cv.style.width = w + 'px'; cv.style.height = h + 'px'; cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); } }
+  vschedule(pid);
+}
+function vvisible(vs) {                                           // the part of each plane on screen, level-0 voxels [left, top, right, bottom]: the Ortho view outlines it
+  const out = {}; for (const a of ['z', 'y', 'x']) { const g = vgeom(vs, a), w = vview(vs, a), sz = vs.size[a]; if (!sz) continue;
+    const l = Math.max(0, w.cx - sz.w / 2 / w.scale), r = Math.min(g.H, w.cx + sz.w / 2 / w.scale), t = Math.max(0, w.cy - sz.h / 2 / w.scale), b = Math.min(g.V, w.cy + sz.h / 2 / w.scale);
+    out[a] = [l, t, r, b].map(x => Math.round(x * 10) / 10); }
+  return out;
+}
+function vpersist(pid) {                                          // zoom, pan and crosshair are saved (and visible to the agent) a moment after the interaction stops
+  const vs = vstate(pid), group = [pid, ...vlinked(pid, 'cursor'), ...vlinked(pid, 'zoom')]; for (const q of group) vstate(q).busy = Date.now(); clearTimeout(vs.persist);
+  vs.persist = setTimeout(() => { const views = {}; for (const a of Object.keys(vs.views)) views[a] = [vs.views[a].scale, vs.views[a].cx, vs.views[a].cy];
+    patch({panels: {[pid]: {params: {cursor: vs.cursor ? vcursor(vs) : null, views: Object.keys(views).length ? views : null, split: vs.split ?? 0.5, visible: Object.keys(views).length ? vvisible(vs) : null}}}}, 'viewer'); setTimeout(() => { for (const q of group) vstate(q).busy = 0; }, 600); }, 400);
+}
+function viewerPaint(pid, p) {                                    // state -> viewer (the agent may have changed it); the meta of the volume is fetched once per recon
+  const vs = vstate(pid), prm = p.params;
+  if (!vs.busy) {
+    vs.split = prm.split; vs.cursor = prm.cursor; vs.views = {}; for (const [a, t] of Object.entries(prm.views || {})) vs.views[a] = {scale: t[0], cx: t[1], cy: t[2]};
+  }
+  vs.range = prm.range; vs.cmap = prm.colormap; vs.cell = prm.cell; vblinkTimer(pid, prm.display); vs.want_rid = prm.recon; vs.display = prm.display; vs.against = prm.against;
+  if (vs.meta) showRange(pid, Array.isArray(vs.range) ? vs.range : vs.meta.range);
+  const mk = `${prm.recon}|${prm.display}|${prm.against}`;
+  if (!vs.meta || vs.metaKey !== mk) { vs.metaKey = mk; vs.tiles.clear(); vloadMeta(pid); } else { vsliders(pid); vresize(pid); vschedule(pid); }
+}
+async function vloadMeta(pid) {
+  const vs = vstate(pid); clearTimeout(vs.metaTimer);
+  const resp = await fetch(`vmeta?recon=${vs.want_rid || ''}&display=${vs.display || 'a'}&against=${vs.against || ''}`), j = await resp.json();
+  const msg = $('vm' + pid);
+  if (!resp.ok) { vs.meta = null; if (msg) msg.textContent = `${j.message} — ${j.hint}`; return; }
+  if (!j.recon) { vs.meta = null; if (msg) msg.textContent = 'no finished Reconstruction yet'; vs.metaTimer = setTimeout(() => vloadMeta(pid), 2000); return; }
+  const first = !vs.meta || vs.rid !== j.recon; vs.rid = j.recon; vs.meta = j;
+  const py = j.pyramid || {};
+  if (msg) msg.textContent = py.state === 'done' ? '' : py.state === 'failed' ? 'pyramid failed: ' + py.error : `building the pyramid (${(py.done_levels || [0]).length - 1}/${(py.levels || []).length - 1} levels)…`;
+  if (py.state !== 'done' && py.state !== 'failed') vs.metaTimer = setTimeout(() => vloadMeta(pid), 1500);
+  if (first) { vs.tiles.clear(); vs.size = {}; vresize(pid); }
+  vsliders(pid); showRange(pid, vs.range && Array.isArray(vs.range) ? vs.range : j.range); vschedule(pid);
+}
+function vschedule(pid) { glLinked(pid); const vs = vstate(pid); if (!vs.raf) vs.raf = requestAnimationFrame(() => { vs.raf = 0; vdraw(pid); }); }
+function vlevels(vs) { const py = vs.meta.pyramid || {}; return (py.qlo === undefined || py.qlo === null) ? [] : (py.done_levels || [0]).slice().sort((a, b) => a - b); }
+function vlevelShape(vs, k) { const l = (vs.meta.pyramid.levels || []).find(x => x.level === k); return l ? l.shape : vs.meta.shape; }
+
+async function vfetch(pid, t) {
+  const vs = vstate(pid); t.state = 'loading'; vs.inflight++;
+  try {
+    const r = await fetch(t.url);
+    if (r.status === 200) { const buf = await r.arrayBuffer(); t.u16 = new Uint16Array(buf); t.w = +r.headers.get('X-W'); t.h = +r.headers.get('X-H'); t.state = 'ready'; }
+    else t.state = 'missing';
+  } catch (e) { t.state = 'missing'; }
+  vs.inflight--; vschedule(pid); vpump(pid);
+}
+function vpump(pid) {                                             // newest wants first; stale wants are dropped before they are sent (the queue is rebuilt every frame)
+  const vs = vstate(pid);
+  while (vs.inflight < MAX_INFLIGHT && vs.want.length) { const t = vs.want.shift(); if (t.state === 'new') vfetch(pid, t); }
+}
+const COMPARE = ['curtain', 'blink', 'checker'];
+function vblinkTimer(pid, display) {                               // blink: the two volumes alternate; the timer runs only while the panel is in that mode
+  const vs = vstate(pid);
+  if (display === 'blink' && !vs.blinkT) vs.blinkT = setInterval(() => { vs.blinkB = !vs.blinkB; vschedule(pid); }, 700);
+  else if (display !== 'blink' && vs.blinkT) { clearInterval(vs.blinkT); vs.blinkT = 0; vs.blinkB = false; }
+}
+function vtile(vs, pid, a, idx0, k, tx, ty, rid = vs.rid) {
+  const dq = vs.display === 'diff' ? `&display=diff&against=${vs.against}` : '', key = `${rid}${rid === vs.rid ? dq : ''}|${a}|${idx0 >> k}|${k}|${tx}|${ty}`; let t = vs.tiles.get(key);
+  if (!t) { t = {state: 'new', url: `vtile?recon=${rid}${rid === vs.rid ? dq : ''}&axis=${a}&index=${idx0}&level=${k}&tx=${tx}&ty=${ty}`, key}; vs.tiles.set(key, t);
+    if (vs.tiles.size > TILE_CACHE_MAX) for (const [kk, tt] of vs.tiles) { if (tt.state !== 'loading' && vs.tiles.size > TILE_CACHE_MAX * 0.8) vs.tiles.delete(kk); else break; } }
+  else { vs.tiles.delete(key); vs.tiles.set(key, t); }          // most recently used last
+  return t;
+}
+function vcanvasOf(t, vs, lut, lo, hi, qlo, qhi) {                // the tile as a canvas in the current window and colormap (cached)
+  const ck = `${lo}|${hi}|${vs.cmap}`; if (t.cv && t.ck === ck) return t.cv;
+  const cv = t.cv || document.createElement('canvas'); cv.width = t.w; cv.height = t.h; const ctx = cv.getContext('2d'), im = ctx.createImageData(t.w, t.h), d = im.data, u = t.u16;
+  const a = (qhi - qlo) / 65535 / (hi - lo) * 255, b = (qlo - lo) / (hi - lo) * 255;
+  for (let i = 0, j = 0; i < u.length; i++, j += 4) { let x = u[i] * a + b; x = x < 0 ? 0 : x > 255 ? 255 : x | 0; x *= 3; d[j] = lut[x]; d[j + 1] = lut[x + 1]; d[j + 2] = lut[x + 2]; d[j + 3] = 255; }
+  ctx.putImageData(im, 0, 0); t.cv = cv; t.ck = ck; return cv;
+}
+async function vdraw(pid) {
+  const vs = vstate(pid), root = $('vw' + pid); if (!root || !vs.meta) return;
+  const levels = vlevels(vs); const cur = vcursor(vs), lut = await getLut(vs.cmap), py = vs.meta.pyramid;
+  const rg = Array.isArray(vs.range) ? vs.range : (vs.meta.range || [0, 1]); const lo = rg[0], hi = rg[1] > rg[0] ? rg[1] : rg[0] + 1e-9;
+  const dpr = window.devicePixelRatio || 1, want = [];
+  for (const a of ['z', 'y', 'x']) {
+    const cv = root.querySelector(`[data-vc="${pid}:${a}"]`), sz = vs.size[a]; if (!cv || !sz) continue;
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = '#222'; ctx.fillRect(0, 0, sz.w, sz.h);
+    if (!levels.length) { ctx.fillStyle = '#888'; ctx.font = '12px system-ui'; ctx.fillText('building the pyramid…', 10, 20); continue; }
+    const w = vview(vs, a), [f, vv, hh] = PL[a], g = vgeom(vs, a), idx0 = cur[f];
+    const wantK = Math.max(0, Math.floor(-Math.log2(w.scale))), k = levels.find(l => l >= wantK) ?? levels[levels.length - 1], kmax = levels[levels.length - 1];
+    const left = w.cx - sz.w / 2 / w.scale, top = w.cy - sz.h / 2 / w.scale;
+    ctx.imageSmoothingEnabled = w.scale < 1.5;
+    const cmp = COMPARE.includes(vs.display) && vs.meta.against, split = (vs.split ?? 0.5) * sz.w, cell = vs.cell || 64;
+    const vols = cmp ? [{rid: vs.rid, q: py, B: false}, {rid: vs.meta.against, q: vs.meta.against_pyramid, B: true}] : [{rid: vs.rid, q: py, B: false}];
+    for (const vol of vols) {
+      ctx.save();
+      if (cmp && vs.display === 'blink' && vol.B !== !!vs.blinkB) { ctx.beginPath(); ctx.rect(0, 0, 0, 0); ctx.clip(); }   // the hidden one draws nothing but its tiles are still fetched, so blinking is instant
+      if (vol.B && vs.display === 'curtain') { ctx.beginPath(); ctx.rect(split, 0, sz.w - split, sz.h); ctx.clip(); }
+      if (vol.B && vs.display === 'checker') { ctx.beginPath(); for (let i = 0; i * cell < sz.h; i++) for (let j = 0; j * cell < sz.w; j++) if ((i + j) % 2 === 1) ctx.rect(j * cell, i * cell, cell, cell); ctx.clip(); }
+      for (const kk of (k === kmax ? [k] : [kmax, k])) {              // coarsest first (always there), then the wanted level over it
+        const ls = vlevelShape(vs, kk), lh = ls[hh], lv = ls[vv], s = 1 << kk;
+        const tx0 = Math.max(0, Math.floor(left / s / TILE)), tx1 = Math.min(Math.ceil(lh / TILE) - 1, Math.floor((left + sz.w / w.scale) / s / TILE));
+        const ty0 = Math.max(0, Math.floor(top / s / TILE)), ty1 = Math.min(Math.ceil(lv / TILE) - 1, Math.floor((top + sz.h / w.scale) / s / TILE));
+        for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+          const t = vtile(vs, pid, a, idx0, kk, tx, ty, vol.rid);
+          if (t.state === 'new') { t.pri = kk === kmax ? 0 : 1; if (!want.includes(t)) want.push(t); }
+          if (t.state === 'ready') {
+            const c = vcanvasOf(t, vs, lut, lo, hi, vol.q.qlo, vol.q.qhi);
+            ctx.drawImage(c, (tx * TILE * s - left) * w.scale, (ty * TILE * s - top) * w.scale, t.w * s * w.scale, t.h * s * w.scale);
+          }
+        }
+      }
+      ctx.restore();
+    }
+    if (cmp) {                                                          // what is on show: labels, and the curtain's divider
+      ctx.font = '11px system-ui'; ctx.textBaseline = 'top'; const lab = (txt, x, al) => { ctx.textAlign = al; ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(al === 'left' ? x : x - ctx.measureText(txt).width - 8, 2, ctx.measureText(txt).width + 8, 15); ctx.fillStyle = '#fff'; ctx.fillText(txt, al === 'left' ? x + 4 : x - 4, 4); };
+      if (vs.display === 'curtain') { lab(vs.rid, 2, 'left'); lab(vs.meta.against, sz.w - 2, 'right');
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(split, 0); ctx.lineTo(split, sz.h); ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(split, sz.h / 2, 6, 0, 7); ctx.fill(); }
+      else if (vs.display === 'blink') lab(vs.blinkB ? vs.meta.against : vs.rid, 2, 'left');
+      else lab(`${vs.rid} / ${vs.meta.against}`, 2, 'left');
+    }
+    // the crosshair
+    const px = (cur[hh] + 0.5 - left) * w.scale, py2 = (cur[vv] + 0.5 - top) * w.scale;
+    ctx.strokeStyle = 'rgba(255,235,59,.9)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, sz.h); ctx.moveTo(0, py2); ctx.lineTo(sz.w, py2); ctx.stroke();
+  }
+  want.sort((p, q) => p.pri - q.pri); vs.want = want; vpump(pid);
+}
+
+// ---- 3D panels drawn in the browser (WebGL2). What they show is fetched once per change of the DATA (three small planes, or a small 8-bit volume): turning the view costs no
+// request at all, it is only a redraw on the GPU of the browser. The server's own renderer (render3d.py) remains for the agent's snapshots and as the fallback without WebGL2.
+const GL_OK = (() => { try { return !!document.createElement('canvas').getContext('webgl2'); } catch (e) { return false; } })();
+const GL3 = window.GL3 = {};
+const GL_SETTLE_MS = 250;                                         // how long the cursor must rest before an Ortho plane is fetched
+const m4 = {
+  mul(a, b) { const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; } return o; },
+  persp(fovy, asp, n, f) { const t = 1 / Math.tan(fovy / 2), o = new Float32Array(16); o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o; },
+  look(e, c, u) { const nz = [e[0] - c[0], e[1] - c[1], e[2] - c[2]], lz = Math.hypot(...nz), z = nz.map(v => v / lz), x0 = [u[1] * z[2] - u[2] * z[1], u[2] * z[0] - u[0] * z[2], u[0] * z[1] - u[1] * z[0]], lx = Math.hypot(...x0), x = x0.map(v => v / lx),
+    y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]], d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], o = new Float32Array(16);
+    o[0] = x[0]; o[1] = y[0]; o[2] = z[0]; o[4] = x[1]; o[5] = y[1]; o[6] = z[1]; o[8] = x[2]; o[9] = y[2]; o[10] = z[2]; o[12] = -d(x, e); o[13] = -d(y, e); o[14] = -d(z, e); o[15] = 1; return o; },
+  inv(m) { const a = []; for (let i = 0; i < 4; i++) { a.push([m[i], m[4 + i], m[8 + i], m[12 + i], i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0, i === 3 ? 1 : 0]); }       // rows of m, augmented with I
+    for (let c = 0; c < 4; c++) { let p = c; for (let r = c + 1; r < 4; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r; [a[c], a[p]] = [a[p], a[c]]; const d = a[c][c]; for (let j = 0; j < 8; j++) a[c][j] /= d;
+      for (let r = 0; r < 4; r++) if (r !== c) { const f = a[r][c]; for (let j = 0; j < 8; j++) a[r][j] -= f * a[c][j]; } }
+    const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) o[j * 4 + i] = a[i][4 + j]; return o; },
+};
+function glCamera(g, cam, bounds, asp) {                              // z up; azimuth about z (0 = looking along +y from the -y side), elevation above the xy plane; zoom 1 fits the box (as render3d.py)
+  const c = [bounds[0] / 2, bounds[1] / 2, bounds[2] / 2], r = 0.5 * Math.hypot(...bounds), az = (cam.azimuth ?? 35) * Math.PI / 180, el = (cam.elevation ?? 25) * Math.PI / 180, zoom = cam.zoom ?? 1;
+  const d = r / Math.sin(Math.PI / 12) / Math.max(zoom, 1e-3) * (asp >= 1 ? 0.62 : 0.62 / asp), eye = [c[0] + d * Math.cos(el) * Math.sin(az), c[1] - d * Math.cos(el) * Math.cos(az), c[2] + d * Math.sin(el)];
+  const view = m4.look(eye, c, [0, 0, 1]), proj = m4.persp(Math.PI / 6, asp, d * 0.05, d * 3 + r), vp = m4.mul(proj, view);
+  return {eye, vp, inv: m4.inv(vp)};
+}
+const GL_VS = `#version 300 es
+in vec3 p; in vec2 uv; uniform mat4 mvp; out vec2 vuv; void main() { vuv = uv; gl_Position = mvp * vec4(p, 1.0); }`;
+const GL_FS = `#version 300 es
+precision mediump float; in vec2 vuv; uniform sampler2D tex; uniform vec4 col; uniform bool useTex; out vec4 o; void main() { o = useTex ? texture(tex, vuv) : col; }`;
+const GLV_VS = `#version 300 es
+in vec2 p; out vec2 ndc; void main() { ndc = p; gl_Position = vec4(p, 0.0, 1.0); }`;
+const GLV_FS = `#version 300 es
+precision highp float; precision highp sampler3D;
+in vec2 ndc; uniform mat4 invVP; uniform vec3 eye; uniform vec3 box; uniform sampler3D vol; uniform sampler2D tf; uniform int mode; uniform float dt; uniform float unit; uniform float opacity;
+uniform float levels[4]; uniform int nlev; uniform vec3 bg; uniform vec3 texel; uniform float sigma; out vec4 o;
+vec3 lutc(float t) { return texture(tf, vec2(clamp(t, 0.0, 1.0), 0.5)).rgb; }
+void main() {
+  vec4 f = invVP * vec4(ndc, 1.0, 1.0); f /= f.w; vec3 d = normalize(f.xyz - eye);
+  vec3 inv = 1.0 / d, t0 = (vec3(0.0) - eye) * inv, t1 = (box - eye) * inv, tmin = min(t0, t1), tmax = max(t0, t1);
+  float tn = max(max(tmin.x, tmin.y), max(tmin.z, 0.0)), tf_ = min(min(tmax.x, tmax.y), tmax.z);
+  if (tf_ <= tn) { o = vec4(bg, 1.0); return; }
+  vec4 acc = vec4(0.0); float prev = -1.0;
+  for (int i = 0; i < 700; i++) {
+    float t = tn + (float(i) + 0.5) * dt; if (t > tf_) break;
+    vec3 tc = (eye + d * t) / box; float v = texture(vol, tc).r;
+    if (mode == 0) {
+      vec4 s = texture(tf, vec2(v, 0.5)); float a = 1.0 - exp(-sigma * s.a * dt);
+      acc.rgb += (1.0 - acc.a) * a * s.rgb; acc.a += (1.0 - acc.a) * a; if (acc.a > 0.98) break;
+    } else {
+      for (int k = 0; k < 4; k++) { if (k >= nlev) break; float L = levels[k];
+        if (prev >= 0.0 && ((prev < L && v >= L) || (prev > L && v <= L))) {
+          vec3 g = vec3(texture(vol, tc + vec3(texel.x, 0.0, 0.0)).r - texture(vol, tc - vec3(texel.x, 0.0, 0.0)).r, texture(vol, tc + vec3(0.0, texel.y, 0.0)).r - texture(vol, tc - vec3(0.0, texel.y, 0.0)).r,
+                          texture(vol, tc + vec3(0.0, 0.0, texel.z)).r - texture(vol, tc - vec3(0.0, 0.0, texel.z)).r);
+          float sh = 0.3 + 0.7 * abs(dot(normalize(g / box + 1e-9), -d)); float a = opacity;
+          acc.rgb += (1.0 - acc.a) * a * lutc(L) * sh; acc.a += (1.0 - acc.a) * a; } }
+      prev = v; if (acc.a > 0.98) break;
+    }
+  }
+  o = vec4(acc.rgb + (1.0 - acc.a) * bg, 1.0);
+}`;
+function glProgram(gl, vs, fs) {
+  const mk = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const p = gl.createProgram(); gl.attachShader(p, mk(gl.VERTEX_SHADER, vs)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p;
+}
+function glState(pid) {
+  let st = GL3[pid]; const cv = document.querySelector(`canvas[data-gl="${pid}"]`); if (!cv) return null;
+  if (st && st.cv === cv) return st;
+  const gl = cv.getContext('webgl2', {antialias: true, preserveDrawingBuffer: true}); if (!gl) return null;
+  st = GL3[pid] = {cv, gl, pr: {}, planes: {}, vol: null, cam: null, raf: 0, key: {}, seq: {}, tex: {}, drag: false, saveT: 0};
+  st.pr.plane = glProgram(gl, GL_VS, GL_FS); st.pr.vol = glProgram(gl, GLV_VS, GLV_FS);
+  st.buf = gl.createBuffer(); st.quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, st.quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  glInteract(pid, st); return st;
+}
+function glParams(pid) {                                          // what to draw, from the panel and (Ortho) the linked viewer's live state
+  const p = S.scene.panels[pid], prm = p.params, o = {type: p.type, prm, recon: prm.recon, range: prm.range, cmap: prm.colormap, cursor: prm.cursor, visible: null};
+  if (p.type === 'ortho' && prm.viewer && S.scene.panels[prm.viewer]) { const vp = S.scene.panels[prm.viewer], vs = VW[prm.viewer], vpp = vp.params;
+    o.recon = vpp.recon; o.cmap = vpp.colormap; o.range = Array.isArray(vpp.range) ? vpp.range : null; o.cursor = vs && vs.meta && vs.cursor ? vs.cursor : vpp.cursor;
+    o.visible = vs && vs.meta && vs.views && Object.keys(vs.views).length ? vvisible(vs) : vpp.visible; if (vs && vs.meta && Array.isArray(vs.range)) o.range = vs.range; if (vs && vs.cmap) o.cmap = vs.cmap; }
+  return o;
+}
+async function glMeta(rec) {                                      // level-0 shape and the volume's range
+  const key = rec || ''; glMeta.c ||= {}; if (glMeta.c[key] && Date.now() - glMeta.c[key].t < 4000) return glMeta.c[key].v;
+  const r = await fetch(`vmeta?recon=${key}`), j = await r.json(); glMeta.c[key] = {t: Date.now(), v: r.ok ? j : null}; return r.ok ? j : null;
+}
+function glSchedule(pid) { const st = GL3[pid]; if (st && !st.raf) st.raf = requestAnimationFrame(() => { st.raf = 0; glDraw(pid); }); }
+async function glPaint(pid) {                                     // state -> data requests (only when what is shown changed) -> redraw
+  const st = glState(pid); if (!st || !S.scene.panels[pid]) return; const o = glParams(pid), p = S.scene.panels[pid], info = $('gi' + pid);
+  const meta = await glMeta(o.recon); if (!meta || !meta.recon) { if (info) info.textContent = 'no finished Reconstruction yet'; return; }
+  st.meta = meta; st.o = o; st.lut = await getLut(o.cmap);
+  const rg = Array.isArray(o.range) ? o.range : (meta.range || [0, 1]); st.range = rg;
+  if (!st.drag || !st.cam) st.cam = {azimuth: 35, elevation: 25, zoom: 1, ...(p.params.camera || {})};
+  if (o.type === 'ortho') {
+    const cur = o.cursor || meta.shape.map(s => s >> 1);
+    for (const [ax, i] of [['z', 0], ['y', 1], ['x', 2]]) { const key = `${meta.recon}|${ax}|${cur[i]}`;
+      if (st.key[ax] !== key) { st.key[ax] = key; clearTimeout(st['t' + ax]);                      // a moving slider only moves the plane's frame; the picture is fetched once the cursor has settled
+        st['t' + ax] = setTimeout(() => glFetchPlane(pid, ax, meta.recon, cur[i], key), st.planes[ax] ? GL_SETTLE_MS : 0); } }
+    st.cur = cur; glPlaneTextures(pid);
+  } else {
+    const key = `${meta.recon}|${p.params.max_side || 256}|${rg[0]}|${rg[1]}`;
+    if (st.key.vol !== key) { st.key.vol = key; glFetchVolume(pid, meta.recon, p.params.max_side || 256, rg, key); }
+  }
+  if (info && st.level !== undefined) info.textContent = `${meta.recon}  level ${st.level}  ·  drawn in the browser`;
+  glSchedule(pid);
+}
+async function glFetchPlane(pid, ax, rid, idx, key) {
+  const st = GL3[pid]; if (!st) return; const mine = st.seq[ax] = (st.seq[ax] || 0) + 1;
+  const r = await fetch(`oplane?recon=${rid}&axis=${ax}&index=${idx}&maxside=${(S.scene.panels[pid].params.max_side) || 512}`); if (!r.ok || mine !== st.seq[ax]) { if (!r.ok) { const j = await r.json().catch(() => ({})); const info = $('gi' + pid); if (info) info.textContent = j.message || 'plane failed'; } return; }
+  const buf = await r.arrayBuffer(); if (mine !== st.seq[ax]) return;
+  st.planes[ax] = {idx, u16: new Uint16Array(buf), w: +r.headers.get('X-W'), h: +r.headers.get('X-H'), qlo: +r.headers.get('X-Qlo'), qhi: +r.headers.get('X-Qhi'), level: +r.headers.get('X-Level'), rgb: null, rk: null};
+  st.level = st.planes[ax].level; glPlaneTextures(pid); glSchedule(pid);
+}
+function glPlaneTextures(pid) {                                   // window + colormap the u16 planes into RGBA textures (cheap, so a range or colormap change needs no request)
+  const st = GL3[pid], gl = st.gl, rg = st.range; if (!st.lut) return;
+  for (const ax of ['z', 'y', 'x']) { const pl = st.planes[ax]; if (!pl) continue; const rk = `${rg[0]}|${rg[1]}|${st.o.cmap}`; if (pl.rk === rk && pl.tex) continue;
+    const n = pl.w * pl.h, rgba = new Uint8Array(n * 4), a = (pl.qhi - pl.qlo) / 65535 / (rg[1] - rg[0]) * 255, b = (pl.qlo - rg[0]) / (rg[1] - rg[0]) * 255, lut = st.lut;
+    for (let i = 0, j = 0; i < n; i++, j += 4) { let x = pl.u16[i] * a + b; x = x < 0 ? 0 : x > 255 ? 255 : x | 0; x *= 3; rgba[j] = lut[x]; rgba[j + 1] = lut[x + 1]; rgba[j + 2] = lut[x + 2]; rgba[j + 3] = 255; }
+    if (!pl.tex) pl.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, pl.tex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, pl.w, pl.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); pl.rk = rk; }
+}
+async function glFetchVolume(pid, rid, maxSide, rg, key) {
+  const st = GL3[pid]; if (!st) return; const mine = st.seq.vol = (st.seq.vol || 0) + 1, info = $('gi' + pid); if (info) info.textContent = 'loading the volume…';
+  const r = await fetch(`vol3d?recon=${rid}&maxside=${maxSide}&lo=${rg[0]}&hi=${rg[1]}`);
+  if (!r.ok) { const j = await r.json().catch(() => ({})); if (info) info.textContent = `${j.message || 'volume failed'} ${j.hint || ''}`; return; } if (mine !== st.seq.vol) return;
+  const shape = r.headers.get('X-Shape').split(',').map(Number), buf = new Uint8Array(await r.arrayBuffer()); if (mine !== st.seq.vol) return; const gl = st.gl;
+  if (!st.vtex) st.vtex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, st.vtex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, shape[2], shape[1], shape[0], 0, gl.RED, gl.UNSIGNED_BYTE, buf);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+  st.vshape = shape; st.level = +r.headers.get('X-Level'); st.vol = true; if (info) info.textContent = `${rid}  level ${st.level} (${shape.join(', ')})  ·  drawn in the browser`; glSchedule(pid);
+}
+function glTransfer(pid) {                                        // colour + opacity lookup of the volume rendering (256 x 1)
+  const st = GL3[pid], gl = st.gl, prm = S.scene.panels[pid].params, rgba = new Uint8Array(256 * 4), thr = prm.threshold, op = prm.opacity;
+  for (let i = 0; i < 256; i++) { const t = i / 255; rgba[i * 4] = st.lut[i * 3]; rgba[i * 4 + 1] = st.lut[i * 3 + 1]; rgba[i * 4 + 2] = st.lut[i * 3 + 2];
+    rgba[i * 4 + 3] = Math.round(255 * (t <= thr ? 0 : Math.pow((t - thr) / Math.max(1 - thr, 1e-6), 1.5))); }
+  if (!st.ttex) st.ttex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, st.ttex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+function glResize(st, scale) {
+  const cv = st.cv, dpr = (window.devicePixelRatio || 1) * scale, w = Math.max(200, Math.round(cv.clientWidth * dpr)), h = Math.max(150, Math.round(cv.clientHeight * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+}
+function glDraw(pid) {
+  const st = GL3[pid]; if (!st || !st.meta || !st.o) return; const gl = st.gl, prm = S.scene.panels[pid].params, o = st.o, light = prm.background === 'light', bgc = light ? [0.93, 0.93, 0.93] : [0.11, 0.11, 0.12];
+  glResize(st, o.type === 'volume3d' && st.drag ? 0.5 : 1); gl.viewport(0, 0, st.cv.width, st.cv.height); gl.clearColor(bgc[0], bgc[1], bgc[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const sh = st.meta.shape, bounds = [sh[2], sh[1], sh[0]], cam = glCamera(gl, st.cam, bounds, st.cv.width / st.cv.height);
+  if (o.type === 'volume3d') {
+    if (!st.vol || !st.lut) return; glTransfer(pid); const P = st.pr.vol, s = 2 ** st.level; gl.useProgram(P); gl.disable(gl.DEPTH_TEST);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, st.vtex); gl.uniform1i(gl.getUniformLocation(P, 'vol'), 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, st.ttex); gl.uniform1i(gl.getUniformLocation(P, 'tf'), 1);
+    gl.uniformMatrix4fv(gl.getUniformLocation(P, 'invVP'), false, cam.inv); gl.uniform3fv(gl.getUniformLocation(P, 'eye'), cam.eye); gl.uniform3fv(gl.getUniformLocation(P, 'box'), bounds);
+    gl.uniform1i(gl.getUniformLocation(P, 'mode'), prm.mode === 'iso' ? 1 : 0); gl.uniform1f(gl.getUniformLocation(P, 'dt'), Math.max(s * 0.8, Math.hypot(...bounds) / 600)); gl.uniform1f(gl.getUniformLocation(P, 'unit'), Math.max(...bounds) / 50); gl.uniform1f(gl.getUniformLocation(P, 'sigma'), 130 * prm.opacity * prm.opacity / Math.max(...bounds));
+    gl.uniform1f(gl.getUniformLocation(P, 'opacity'), prm.opacity); gl.uniform3fv(gl.getUniformLocation(P, 'bg'), bgc); gl.uniform3f(gl.getUniformLocation(P, 'texel'), 1 / st.vshape[2], 1 / st.vshape[1], 1 / st.vshape[0]);
+    const rg = st.range, lv = (prm.levels && prm.levels.length ? prm.levels : [rg[0] + 0.5 * (rg[1] - rg[0])]).slice(0, 4).map(x => (x - rg[0]) / (rg[1] - rg[0])); while (lv.length < 4) lv.push(2);
+    gl.uniform1fv(gl.getUniformLocation(P, 'levels'), lv); gl.uniform1i(gl.getUniformLocation(P, 'nlev'), Math.min(4, (prm.levels && prm.levels.length) || 1));
+    gl.bindBuffer(gl.ARRAY_BUFFER, st.quad); const a = gl.getAttribLocation(P, 'p'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    glBox(st, cam, bounds, light);
+  } else {
+    gl.enable(gl.DEPTH_TEST); const cur = st.cur || sh.map(x => x >> 1), pos = {z: cur[0] + 0.5, y: cur[1] + 0.5, x: cur[2] + 0.5}, [W, H, D] = bounds;
+    const quadAt = (z, y, x) => ({z: [[0, 0, z], [W, 0, z], [W, H, z], [0, H, z]], y: [[0, y, 0], [W, y, 0], [W, y, D], [0, y, D]], x: [[x, 0, 0], [x, H, 0], [x, H, D], [x, 0, D]]}), quad = quadAt(pos.z, pos.y, pos.x);
+    for (const ax of ['z', 'y', 'x']) { const pl = st.planes[ax]; if (!pl || !pl.tex) continue; const at = (pl.idx ?? cur[{z: 0, y: 1, x: 2}[ax]]) + 0.5, q = quadAt(at, at, at)[ax], uv = [[0, 0], [1, 0], [1, 1], [0, 1]], data = [];     // the picture sits where it was fetched, the frame below moves with the cursor
+      for (const k of [0, 1, 2, 0, 2, 3]) data.push(...q[k], ...uv[k]); glTris(st, cam.vp, data, pl.tex); }
+    glBox(st, cam, bounds, light);
+    for (const [ax, c] of [['z', [0.9, 0.3, 0.3]], ['y', [0.3, 0.8, 0.3]], ['x', [0.35, 0.5, 1.0]]]) glLines(st, cam.vp, quad[ax].flatMap((v, i, a) => [...v, ...a[(i + 1) % 4]]), [...c, 1]);
+    for (const [ax, w] of Object.entries(o.visible || {})) { const [l, t, r, b] = w, v = ax === 'z' ? [[l, t, pos.z], [r, t, pos.z], [r, b, pos.z], [l, b, pos.z]] : ax === 'y' ? [[l, pos.y, t], [r, pos.y, t], [r, pos.y, b], [l, pos.y, b]] : [[pos.x, l, t], [pos.x, r, t], [pos.x, r, b], [pos.x, l, b]];
+      glLines(st, cam.vp, v.flatMap((q, i, a) => [...q, ...a[(i + 1) % 4]]), [1, 0.92, 0.15, 1]); }
+  }
+}
+function glTris(st, vp, data, tex) {
+  const gl = st.gl, P = st.pr.plane; gl.useProgram(P); gl.bindBuffer(gl.ARRAY_BUFFER, st.buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+  const a = gl.getAttribLocation(P, 'p'), u = gl.getAttribLocation(P, 'uv'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(u); gl.vertexAttribPointer(u, 2, gl.FLOAT, false, 20, 12);
+  gl.uniformMatrix4fv(gl.getUniformLocation(P, 'mvp'), false, vp); gl.uniform1i(gl.getUniformLocation(P, 'useTex'), 1); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(gl.getUniformLocation(P, 'tex'), 0);
+  gl.drawArrays(gl.TRIANGLES, 0, data.length / 5);
+}
+function glLines(st, vp, verts, col) {                            // verts: x y z pairs; plain colour (1 px wide: WebGL has no line width)
+  const gl = st.gl, P = st.pr.plane, data = []; for (let i = 0; i < verts.length; i += 3) data.push(verts[i], verts[i + 1], verts[i + 2], 0, 0);
+  gl.useProgram(P); gl.bindBuffer(gl.ARRAY_BUFFER, st.buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+  const a = gl.getAttribLocation(P, 'p'), u = gl.getAttribLocation(P, 'uv'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(u); gl.vertexAttribPointer(u, 2, gl.FLOAT, false, 20, 12);
+  gl.uniformMatrix4fv(gl.getUniformLocation(P, 'mvp'), false, vp); gl.uniform1i(gl.getUniformLocation(P, 'useTex'), 0); gl.uniform4fv(gl.getUniformLocation(P, 'col'), col); gl.drawArrays(gl.LINES, 0, data.length / 5);
+}
+function glBox(st, cam, [W, H, D], light) {
+  const c = [[0, 0, 0], [W, 0, 0], [W, H, 0], [0, H, 0], [0, 0, D], [W, 0, D], [W, H, D], [0, H, D]], e = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+  glLines(st, cam.vp, e.flatMap(([i, j]) => [...c[i], ...c[j]]), light ? [0.3, 0.3, 0.3, 1] : [0.7, 0.7, 0.7, 1]);
+}
+function glInteract(pid, st) {                                    // dragging turns the camera locally (no request); the camera is saved in the Scene when the drag ends
+  const cv = st.cv; let drag = null; const save = () => patch({panels: {[pid]: {params: {camera: {azimuth: Math.round(st.cam.azimuth * 10) / 10, elevation: Math.round(st.cam.elevation * 10) / 10, zoom: Math.round(st.cam.zoom * 1000) / 1000}}}}}, 'camera');
+  cv.style.touchAction = 'none'; cv.style.cursor = 'grab';
+  cv.onpointerdown = ev => { cv.setPointerCapture(ev.pointerId); drag = {x: ev.clientX, y: ev.clientY, c: {...st.cam}}; st.drag = true; cv.style.cursor = 'grabbing'; };
+  cv.onpointermove = ev => { if (!drag) return; st.cam = {...drag.c, azimuth: drag.c.azimuth - (ev.clientX - drag.x) * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + (ev.clientY - drag.y) * 0.5))}; drag.moved = true; glSchedule(pid); glFollow(pid); };
+  cv.onpointerup = cv.onpointercancel = () => { cv.style.cursor = 'grab'; if (drag && drag.moved) save(); drag = null; st.drag = false; glSchedule(pid); };
+  cv.onwheel = ev => { ev.preventDefault(); st.cam = {...st.cam, zoom: Math.max(0.1, Math.min(20, st.cam.zoom * Math.exp(-ev.deltaY * 0.0015)))}; glSchedule(pid); glFollow(pid); clearTimeout(st.saveT); st.saveT = setTimeout(save, 350); };
+  cv.ondblclick = () => { st.cam = {azimuth: 35, elevation: 25, zoom: 1}; glSchedule(pid); patch({panels: {[pid]: {params: {camera: null}}}}, 'reset view'); };
+}
+function glFollow(pid) {                                          // the other 3D panels in this panel's camera group turn with it, live
+  const g = (S.scene.panels[pid].link || {}).camera; if (!g) return;
+  for (const [q, p] of Object.entries(S.scene.panels)) if (q !== pid && (p.link || {}).camera === g && GL3[q]) { GL3[q].cam = {...GL3[pid].cam}; glSchedule(q); }
+}
+function glLinked(vid) { if (!S) return; for (const [pid, p] of Object.entries(S.scene.panels)) if (p.type === 'ortho' && p.params.viewer === vid && GL3[pid]) glPaint(pid); }   // a viewer's cursor or zoom changed: the Ortho view follows at once
+
+// ---- movie panels: a <video> of the file a movie job wrote (the server answers Range requests, so it seeks); an animated GIF when there was no ffmpeg
+function moviePaint(pid, p) {
+  const ms = S.movies || [], done = ms.filter(m => m.state === 'done'), m = p.params.movie ? ms.find(x => x.id === p.params.movie) : done[done.length - 1];
+  const v = document.querySelector(`video[data-vid="${pid}"]`), gif = document.querySelector(`img[data-gif="${pid}"]`), msg = $('mi' + pid); if (!v) return;
+  const sel = document.querySelector(`[data-mv="${pid}"]`), key = 'mv' + ms.map(x => x.id + x.state).join();
+  if (sel && sel.dataset.opts !== key && document.activeElement !== sel) { sel.innerHTML = '<option value="">newest</option>' + ms.map(x => `<option value="${x.id}">${x.id} · ${x.sweep} · ${x.frames} frames · ${x.state}</option>`).join(''); sel.dataset.opts = key; }
+  if (sel && document.activeElement !== sel) sel.value = p.params.movie ?? '';
+  const lp = document.querySelector(`[data-loop="${pid}"]`); if (lp) lp.checked = !!p.params.loop;
+  if (!m) { v.style.display = gif.style.display = 'none'; msg.textContent = 'no finished movie yet (run_job movie, then it appears here)'; return; }
+  if (m.state !== 'done') { v.style.display = gif.style.display = 'none'; msg.textContent = `${m.id}: ${m.state} ${m.done}/${m.frames} frames${m.error ? ' — ' + m.error : ''}`; return; }
+  msg.textContent = `${m.id}: ${m.sweep}, ${m.frames} frames at ${m.fps} fps (${(m.frames / m.fps).toFixed(1)} s)`;
+  const dl = document.querySelector(`[data-dl="${pid}"]`), dd = document.querySelector(`[data-dd="${pid}"]`), url = `movie/${m.id}.${m.format === 'gif' ? 'gif' : 'mp4'}`, abs = new URL(url, location.href).href;
+  if (dl) dl.href = abs;                                           // an absolute URL: it also works behind a port forward or a proxy prefix
+  if (dd) { dd.href = abs; dd.setAttribute('download', `${m.id}.${m.format === 'gif' ? 'gif' : 'mp4'}`); }
+  if (m.format === 'gif') { v.style.display = 'none'; gif.style.display = 'block'; if (gif.dataset.src !== url) { gif.dataset.src = url; gif.src = url; } }
+  else { gif.style.display = 'none'; v.style.display = 'block'; v.loop = !!p.params.loop; if (v.dataset.src !== url) { v.dataset.src = url; v.src = url; v.load(); if (p.params.autoplay) v.play().catch(() => {}); } }
+}
+// ---- the global slice cursor (header sliders z, y, x): panels whose cursor group is "global" follow it, and moving their own cursor moves it
+const GAX = ['gz', 'gy', 'gx'];
+function gcurShape() {                                            // the volume the sliders range over: the first following panel's reconstruction, else the newest finished one
+  const recs = (S.reconstructions || []).filter(r => r.state === 'done' && r.kind !== 'fourier'), all = (S.reconstructions || []).filter(r => r.state === 'done');
+  for (const p of Object.values(S.scene.panels)) if ((p.link || {}).cursor === 'global' && p.type === 'viewer') { const r = all.find(x => x.id === (p.params.recon || (recs.length ? recs[recs.length - 1].id : null))); if (r && r.shape) return r.shape; }
+  return recs.length && recs[recs.length - 1].shape ? recs[recs.length - 1].shape : null;
+}
+function gcurPaint() {                                            // sliders <- Scene (unless being dragged)
+  const sh = gcurShape(), on = Object.values(S.scene.panels).some(p => (p.link || {}).cursor === 'global'), cur = S.scene.global.cursor || (sh ? sh.map(x => x >> 1) : [0, 0, 0]);
+  $('gcur').style.opacity = on ? 1 : 0.45;
+  GAX.forEach((id, i) => { const e = $(id); e.disabled = !sh; if (sh) e.max = sh[i] - 1; if (document.activeElement !== e) e.value = cur[i]; $(id + 'n').textContent = sh ? `${e.value}/${sh[i] - 1}` : ''; });
+}
+function gcurSet(cur) { GAX.forEach((id, i) => { const e = $(id); if (document.activeElement !== e) e.value = cur[i]; $(id + 'n').textContent = `${cur[i]}/${e.max}`; }); }
+let gcurTimer = 0;
+GAX.forEach((id, i) => { $(id).oninput = () => {
+  const cur = GAX.map(k => +$(k).value); S.scene.global.cursor = cur; $(id + 'n').textContent = `${cur[i]}/${$(id).max}`;
+  for (const [pid, p] of Object.entries(S.scene.panels)) if ((p.link || {}).cursor === 'global') {
+    p.params.cursor = [...cur];
+    if (p.type === 'viewer') { const vs = vstate(pid); vs.busy = Date.now(); if (vs.meta) { vs.cursor = [...cur]; vsliders(pid); vschedule(pid); } } else glPaint(pid); }
+  glLinkedAll(); clearTimeout(gcurTimer); gcurTimer = setTimeout(() => { patch({global: {cursor: cur}}, 'slices'); setTimeout(() => { for (const q of Object.keys(VW)) VW[q].busy = 0; }, 700); }, 300); }; });
+function glLinkedAll() { for (const pid of Object.keys(S.scene.panels)) glLinked(pid); }
+
+// ---- header controls
+const slider = $('slider'), num = $('num');
+slider.addEventListener('input', () => { num.value = slider.value; updateMarks(+slider.value); for (const [pid, p] of Object.entries(S.scene.panels)) if (p.type === 'projection') requestTile(pid, +slider.value); });
+slider.addEventListener('change', () => patch({global: {projection: +slider.value}}, 'projection'));
+num.addEventListener('change', () => patch({global: {projection: +num.value}}, 'projection'));
+$('mode').onchange = () => patch({global: {mode: $('mode').value}}, 'mode'); $('flat').onchange = () => patch({global: {flat: $('flat').value}}, 'flat');
+$('add').onchange = () => { const t = $('add').value; $('add').value = ''; if (!t) return; const v = Object.keys(S.scene.panels).find(q => S.scene.panels[q].type === 'viewer');
+  patch({panels: {'new:x': t === 'ortho' && v ? {type: t, params: {viewer: v}} : {type: t}}}, 'add ' + t); };
+$('cols').onchange = () => relayout(items => items, 'columns', {}, +$('cols').value);
+$('undo').onclick = () => api('undo', {}).then(refresh);
+let hadJobs = false;
+setInterval(async () => { try { const s = await api('state'); const was = hadJobs; hadJobs = s.jobs.length > 0; if (s.version !== version || s.jobs.length || was) { S = s; version = s.version; if (JSON.stringify(Object.keys(s.scene.panels)) !== JSON.stringify(Object.keys(S.scene.panels))) sig = ''; await refresh(); } } catch (e) {} }, 1500);
+refresh();
+</script>
