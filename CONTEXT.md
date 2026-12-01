@@ -92,6 +92,10 @@ _Avoid_: loader, importer, plugin
 The writable folder of one Scan's work: its analysis state (Rotation centre, Excluded projections, Recipes), its Reconstructions, job logs and Scene. The measured data itself is never written to.
 _Avoid_: project (too vague), session
 
+**Reconstruction-only Workspace**:
+A Workspace whose Scan has no projections (`source.kind: none`, 0 projections, no angles): volumes are imported into it (`import_volume`: .npy, HDF5, TIFF stack or folder) as Volumes of kind `imported` (ids r<k>, like Reconstructions) for algorithms whose input is a reconstruction. Everything that reads a volume works (Slice viewer, Ortho, Volume 3D, spectrum, per-slice difference, comparisons, Fourier volumes, slice and turntable movies); everything that needs the measured data answers `no_projections` (projection, sinogram, statistics, centre and re-projection panels; reconstruct, reproject, the rotation centre). An imported volume can also join a Workspace that has a Scan, for comparison; it is then not a Reconstruction of that Scan, so it cannot be re-projected.
+_Avoid_: volume workspace, projection-free
+
 **Scene**:
 The complete, serializable arrangement the user and agent share: the loaded Volumes and Projections, the Panels, the link groups and the Cursor.
 _Avoid_: session, layout

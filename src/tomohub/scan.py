@@ -88,7 +88,28 @@ class Hdf5Reader:
         return np.zeros((0,) + self.shape, np.float32) if ds is None else np.asarray(ds).astype(np.float32)
 
 
-READERS = {"tiff_folder": TiffFolderReader, "hdf5": Hdf5Reader}   # a Reader the agent writes registers here (reload_sources)
+class NoProjectionsReader:
+    """A Workspace with no projections (Reconstruction-only work): volumes are imported into it, nothing can be reconstructed from it."""
+    kind = "none"
+    n, shape, dtype, r = 0, (0, 0), np.dtype("float32"), {}
+
+    def __init__(self, cfg: dict):
+        pass
+
+    def projection(self, i: int) -> np.ndarray:
+        raise no_projections()
+
+    def frames(self, which: str) -> np.ndarray:
+        return np.zeros((0, 0, 0), np.float32)
+
+
+def no_projections(name: str | None = None) -> TomoHubError:
+    return TomoHubError("no_projections", f"{'this Workspace' if name is None else name} has no projections (Reconstruction-only)", "sources.scan",
+                        "it can show, compare, Fourier-transform and film its volumes (slice, viewer, ortho, volume3d, spectrum, slice_error panels; run_job fourier and movie; "
+                        "analyze compare_recons / spectrum); projection panels, reconstruct, reproject and the rotation centre need a Workspace opened from a scan")
+
+
+READERS = {"tiff_folder": TiffFolderReader, "hdf5": Hdf5Reader, "none": NoProjectionsReader}   # a Reader the agent writes registers here (reload_sources)
 
 
 def angles_from(spec: dict, n: int):
@@ -159,7 +180,13 @@ class Scan:
     def detector_mask(self) -> np.ndarray:
         return detmask.build(self.spec.get("detector_mask"), self.shape)
 
+    @property
+    def has_projections(self) -> bool:
+        return self.n > 0
+
     def raw(self, i: int) -> np.ndarray:
+        if self.n == 0:
+            raise no_projections(self.spec.get("name"))
         if not 0 <= i < self.n:
             raise TomoHubError("index_out_of_range", f"projection {i} outside 0..{self.n - 1}", "projection", f"projection indices run from 0 to {self.n - 1}")
         return self.reader.projection(i)
@@ -196,6 +223,11 @@ class Scan:
                 "flats": {"leading": bool(self.reader.r.get("flats")) if hasattr(self.reader, "r") else True, "trailing": bool(getattr(self.reader, "r", {}).get("trailing_flats")) if hasattr(self.reader, "r") else self.reader._flat_end is not None}, "selection": selection.describe(self.spec.get("selection"), self.n, self.angles),
                 "detector_mask": {"pixels": len((self.spec.get("detector_mask") or {}).get("pixels", [])), "regions": len((self.spec.get("detector_mask") or {}).get("regions", []))},
                 "rotation_centre": self.spec.get("rotation_centre")}
+
+
+def volume_only_spec(name: str, **kw) -> dict:
+    """The scan.json of a Reconstruction-only Workspace: no projections, no angles; volumes are imported into it."""
+    return new_spec(name, {"kind": "none"}, **kw)
 
 
 def new_spec(name: str, source: dict, **kw) -> dict:

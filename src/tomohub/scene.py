@@ -381,7 +381,10 @@ class Scene:
         for k, s in GLOBAL_SPECS.items():
             out.setdefault(k, s.default)
         n = limits.get("n_projections")
-        if n is not None and not 0 <= out["projection"] < n:
+        if n == 0:                                      # a Reconstruction-only Workspace: there is no current projection, the index stays 0
+            if out["projection"] != 0:
+                raise SceneError("out_of_range", f"projection {out['projection']} but this Workspace has no projections", "global.projection", "leave it at 0")
+        elif n is not None and not 0 <= out["projection"] < n:
             raise SceneError("out_of_range", f"projection {out['projection']} but the Scan has {n}", "global.projection", f"use 0..{n - 1}")
         return out
 

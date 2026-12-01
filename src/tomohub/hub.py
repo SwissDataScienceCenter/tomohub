@@ -15,10 +15,10 @@ import time
 
 import numpy as np
 
-from . import centre, detmask, display, fourier, gl3d, movie as movie_mod, pyramid, recipe as recipe_mod, recon, recons, render, reproject, selection, stats
+from . import centre, detmask, display, fourier, gl3d, importvol, movie as movie_mod, pyramid, recipe as recipe_mod, recon, recons, render, reproject, selection, stats
 from .errors import TomoHubError
 from .paths import PathGuard
-from .scan import Scan, angles_from, new_spec, propose_tiff_folder
+from .scan import Scan, angles_from, new_spec, no_projections, propose_tiff_folder, volume_only_spec
 from .scene import FLATS, MODES, PANEL_SPECS, Scene, clean_params, schema_text
 from .workspace import DEFAULT_ROOT, Workspace
 
@@ -38,6 +38,8 @@ def rss_gb() -> float:
 
 
 COMPARE_DISPLAYS = ("diff", "curtain", "blink", "checker")
+PROJECTION_PANELS = ("projection", "sinogram", "frame_stats", "reproj", "centre")     # panels that need the measured projections (a Reconstruction-only Workspace has none)
+PROJECTION_ANALYSES = ("outlier_frames", "hot_pixels", "flat_report", "rotation_centre", "reprojection")
 
 
 class Hub:
@@ -59,9 +61,12 @@ class Hub:
             self.warnings.append(self.scene.restore_warning)
 
     # ------------------------------------------------------------------ scan access
-    def _ws(self, name) -> Workspace:
+    def _check_name(self, name):
         if "/" in name or name.startswith("."):
             raise TomoHubError("bad_name", f"workspace name {name!r} must be a plain name", "workspace", "e.g. file_4")
+
+    def _ws(self, name) -> Workspace:
+        self._check_name(name)
         return Workspace(name, self.workspace_root)
 
     def _scan_named(self, name) -> Scan:
@@ -90,10 +95,13 @@ class Hub:
         s = self.scene.state["sources"]["scan"]
         return self._scan_named(s["workspace"]) if s else None
 
-    def need_scan(self) -> Scan:
+    def need_scan(self, projections: bool = False) -> Scan:
+        """The open Scan. `projections=True` is for what needs the measured projections: a Reconstruction-only Workspace refuses it with a clear error."""
         sc = self.scan
         if sc is None:
             raise TomoHubError("no_scan", "no Scan is loaded", "sources.scan", 'open_scan(...) then apply {"sources": {"scan": {"workspace": NAME}}}')
+        if projections and sc.n == 0:
+            raise no_projections(sc.spec.get("name"))
         return sc
 
     def token(self, scan: Scan) -> str:
@@ -139,6 +147,40 @@ class Hub:
                     "scan": self._scan_named(workspace).summary(),
                     "next": 'review the layout, then scan_edit({"confirmed": true}) and apply {"sources": {"scan": {"workspace": "%s"}}}' % workspace}
 
+    def import_volume(self, workspace: str, path: str, dataset: str | None = None, link: bool = False, dry_run: bool = False) -> dict:
+        """Reconstruction-only work: bring an existing volume into Workspace `workspace` as an `imported` Volume (id r<k>, shown and compared like any Reconstruction). A Workspace
+        that does not exist is created with no projections (nothing can be reconstructed or re-projected in it); in an existing one the volume is one more Volume beside the
+        Reconstructions. path: .npy (3D), .h5/.hdf5 (+ dataset), a multi-page .tif/.tiff, or a folder of TIFF slices; axis 0 is the axial z. link: symlink a float32 C-order .npy
+        instead of copying it. The copy runs in a worker process (jobs(poll, id)); the viewer is not blocked."""
+        if not isinstance(path, str):
+            raise TomoHubError("bad_path", "path must be a string", "path", "an absolute path to a .npy / .h5 / .tif file or a TIFF folder")
+        with self.lock:
+            p = self.guard.check(path)
+            info = importvol.inspect(str(p), dataset)
+            self._check_name(workspace)
+            exists = os.path.exists(os.path.join(self.workspace_root, workspace, "scan.json"))      # (constructing a Workspace creates its folder)
+            est = {**info, "copy_gb": 0.0 if link else info["size_gb"]}
+            if dry_run:
+                return {"dry_run": True, "workspace": workspace, "creates_workspace": not exists, "volume": est}
+            ws = self._ws(workspace)
+            created = not exists
+            if created:
+                ws.save_spec(volume_only_spec(workspace))
+                self._scans.pop(workspace, None)
+            rid = recons.new_id(ws.root)
+            rdir = recons.recon_dir(ws.root, rid)
+            recons.write_json(os.path.join(rdir, "recipe.json"), {"kind": "imported", "source": str(p), "dataset": dataset, "link": bool(link), "dtype": "float32"})
+            recons.write_json(os.path.join(rdir, "status.json"), {"state": "queued", "created": time.time(), "done_rows": 0, "total_rows": info["shape"][0]})
+            log = open(os.path.join(rdir, "worker.log"), "a")
+            self.procs[(ws.root, rid)] = subprocess.Popen([sys.executable, "-m", "tomohub.importvol", rdir], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            opened = self.scene.state["sources"]["scan"] is None
+            if opened:                                              # nothing is open yet: open this Workspace so the job can be watched (jobs poll) and the volume shown
+                self.apply({"sources": {"scan": {"workspace": workspace}}}, "agent", f"import_volume {workspace}")
+            nxt = f"jobs(action='poll', id='{rid}'); then apply {{panels: {{'new:v': {{type: 'viewer', params: {{recon: '{rid}'}}}}}}}}"
+            if not opened and self.scene.state["sources"]["scan"]["workspace"] != workspace:
+                nxt = f'apply {{"sources": {{"scan": {{"workspace": "{workspace}"}}}}}} to open it; ' + nxt
+            return {"workspace": workspace, "created_workspace": created, "opened": opened, "id": rid, "state": "running", "volume": est, "next": nxt}
+
     def scan_edit(self, patch: dict, author="agent", note="") -> dict:
         """A merge-patch on the Scan's analysis state in scan.json: selection (list of clauses, replaced as a whole), detector_mask, angles, geometry,
         pixel_size_um, rotation_centre, notes, confirmed. Validated against the Scan before anything is written; every edit is logged and the previous
@@ -170,7 +212,7 @@ class Hub:
 
     # ------------------------------------------------------------------ analysis proposals (never change anything)
     def analyze(self, what: str, **kw) -> dict:
-        scan = self.need_scan()
+        scan = self.need_scan(projections=what in PROJECTION_ANALYSES)
         if what == "outlier_frames":
             mode = kw.get("mode", "counts")
             fs = self._frame_stats_now(scan, mode)
@@ -206,7 +248,7 @@ class Hub:
             raise TomoHubError("bad_job", f"unknown job kind {kind!r}", "kind", "use reconstruct, reproject, fourier or movie")
         dry, force_cpu, resume = params.pop("dry_run", False), params.pop("force_cpu", False), params.pop("resume", None)
         with self.lock:
-            scan = self.need_scan()
+            scan = self.need_scan(projections=True)
             ws = scan.workspace.root
             if resume:
                 rdir = recons.recon_dir(ws, resume)
@@ -291,7 +333,11 @@ class Hub:
                     raise TomoHubError("no_panel", f"no panel {pid!r}", "panels", f"panels: {sorted(self.scene.state['panels'])}")
                 if p["type"] in ("movie", "plot"):
                     raise TomoHubError("bad_panel", f"a {p['type']} panel cannot be filmed", "panels", "use a panel that draws data: projection, sinogram, viewer, ortho, volume3d, ...")
+                if p["type"] in PROJECTION_PANELS and scan.n == 0:
+                    raise no_projections(scan.spec.get("name"))
                 panels[pid] = p
+            if scan.n == 0 and (prm["sweep"] or {}).get("kind") == "projections":
+                raise no_projections(scan.spec.get("name"))
             shapes = {}
             for pid, p in panels.items():
                 if p["type"] in ("viewer", "ortho"):
@@ -454,7 +500,7 @@ class Hub:
             raise TomoHubError("unknown_parameter", f"unknown reproject parameters {sorted(bad)}", "params", f"use {sorted(self.REPROJECT_PARAMS)}")
         prm = {**self.REPROJECT_PARAMS, **params}
         with self.lock:
-            scan = self.need_scan()
+            scan = self.need_scan(projections=True)
             ws = scan.workspace.root
             done = recons.finished(ws)
             rid = prm["recon"] or (done[-1]["id"] if done else None)
@@ -1043,6 +1089,8 @@ class Hub:
         scan = self.scan
         if scan is None:
             return render.message(size, "no Scan loaded")
+        if scan.n == 0 and t in PROJECTION_PANELS:
+            return render.message(size, "this Workspace has no projections\n(Reconstruction-only: a %s panel needs a Scan)" % t)
         sel = set(scan.selected().tolist())
         unselected = sorted(set(range(scan.n)) - sel)
         i = g["projection"]
@@ -1528,9 +1576,9 @@ class Hub:
     # ------------------------------------------------------------------ numbers instead of pictures
     def probe(self, pid, target: dict) -> dict:
         p = self.panel(pid)
-        scan = self.need_scan()
+        scan = self.need_scan(projections=p["type"] in PROJECTION_PANELS)
         i = int(target.get("projection", self.scene.state["global"]["projection"]))
-        if not 0 <= i < scan.n:
+        if scan.n and not 0 <= i < scan.n:
             raise TomoHubError("index_out_of_range", f"projection {i} outside 0..{scan.n - 1}", "target.projection", f"use 0..{scan.n - 1}")
         if p["type"] == "projection":
             r, c = target.get("pixel", [None, None])
@@ -1550,7 +1598,7 @@ class Hub:
 
     def describe(self, pid) -> dict:
         p = self.panel(pid)
-        scan = self.need_scan()
+        scan = self.need_scan(projections=p["type"] in PROJECTION_PANELS)
         g = self.scene.state["global"]
         if p["type"] == "projection":
             img = scan.image(g["projection"], g["mode"], g["flat"])

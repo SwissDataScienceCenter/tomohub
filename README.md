@@ -4,6 +4,8 @@ Workbench for tomography: a scientist and an AI agent inspect the measured proje
 
 Status: **M6** (projection analysis, rotation centre, reconstruction jobs, pyramid and Slice viewer, re-projection and projection error, Fourier volumes and spectra, overlays and per-slice differences, 3D Ortho view and Volume panel, movies, MCP; operator skill `tomohub-operator`). Vocabulary: [CONTEXT.md](CONTEXT.md). Decisions: [docs/DESIGN.md](docs/DESIGN.md), [docs/adr/](docs/adr/). Findings: [M0](docs/M0_FINDINGS.md), [M1](docs/M1_FINDINGS.md), [M2](docs/M2_FINDINGS.md), [M3a](docs/M3A_FINDINGS.md), [M3b/c](docs/M3B_FINDINGS.md), [M3d](docs/M3D_FINDINGS.md), [M4](docs/M4_FINDINGS.md), [M5 plan](docs/M5_PLAN.md), [M5a](docs/M5A_FINDINGS.md), [M5b](docs/M5B_FINDINGS.md), [M5c](docs/M5C_FINDINGS.md), [M6](docs/M6_FINDINGS.md).
 
+Reconstruction-only work (no projections): `import_volume(workspace, path)` (MCP) brings a .npy / HDF5 / TIFF volume into a Workspace without projections; the page then hides the projection slider and display mode. See CONTEXT.md, *Reconstruction-only Workspace*.
+
 ## Install and run
 
 ```

@@ -23,6 +23,9 @@ Nothing is ever excluded or masked automatically: `analyze` only proposes (outli
   scan_edit({"detector_mask": {"pixels": [[5, 7]], "regions": [[0, 10, 0, 4]]}})     # hot pixels / bad regions (median-filled)
 Selection clauses: op keep|drop with exactly one of indices, range [start, stop(, step)], parity odd|even, every n, angle_window [lo, hi] degrees.
 Selection and detector mask are replaced as a whole by each edit. Every edit is logged in scan.json and the previous version is kept.
+Reconstruction-only work (no projections): `import_volume(workspace, path)` brings an existing volume (.npy, .h5, .tif, TIFF folder) in as Volume r<k> of a Workspace without projections;
+viewer, ortho, volume3d, spectrum and slice_error panels, compare_recons / spectrum analyses, Fourier volumes and slice/turntable movies work on it. Projection, sinogram, frame_stats,
+reproj and centre panels, reconstruct, reproject and the rotation centre need a Scan and answer `no_projections`.
 Display modes (global.mode): counts, corrected = (p - dark) / (flat - dark), attenuation = -ln(corrected). A mode changes only what is drawn.
 `apply` is an RFC 7396 merge-patch on the Scene (objects merge, null deletes, arrays replace); create panels with keys starting `new:`.
 A bad patch changes nothing and returns {code, path, message, hint}. Arrays never travel through MCP: refer to data by path; inline plot data <= 5000 numbers.
@@ -60,6 +63,14 @@ def build(hub) -> MCPServer:
     def open_scan(workspace: str, path: str | None = None, spec: dict | None = None) -> str:
         """Create or reopen the Workspace `workspace`. With `path` (a TIFF folder) a scan.json is proposed from its log, with the evidence; or pass a full `spec`."""
         return reply(guarded(lambda: hub.open_scan(workspace, path, spec)))
+
+    @mcp.tool()
+    def import_volume(workspace: str, path: str, dataset: str | None = None, link: bool = False, dry_run: bool = False) -> str:
+        """Reconstruction-only work (there may be no projections): bring a volume you already have into Workspace `workspace` as an `imported` Volume r<k>, then show and compare it like any
+        Reconstruction (viewer, ortho, volume3d, spectrum, slice_error panels; analyze compare_recons / spectrum; run_job fourier and movie). A new Workspace is created without projections; an
+        existing one gets one more Volume. path: .npy (3D), .h5/.hdf5 (with `dataset`), a multi-page .tif/.tiff, or a folder of TIFF slices; axis 0 is the axial z; stored as float32. `link`: symlink
+        a float32 C-order .npy instead of copying (the source must stay). The copy is a job: poll it with jobs(poll, id). dry_run states the size first. Then apply sources.scan = {workspace: ...}."""
+        return reply(guarded(lambda: hub.import_volume(workspace, path, dataset, link, dry_run)))
 
     @mcp.tool()
     def scan_edit(patch: dict, note: str = "") -> str:

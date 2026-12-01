@@ -63,8 +63,8 @@ def list_recons(ws_root: str) -> list[dict]:
 
 
 def finished(ws_root: str) -> list[dict]:
-    """The finished Reconstructions (not the Fourier volumes): what "the newest" means when a panel names none."""
-    return [r for r in list_recons(ws_root) if r["state"] == "done" and r["kind"] == "reconstruct"]
+    """The finished Reconstructions and imported volumes (not the Fourier volumes): what "the newest" means when a panel names none."""
+    return [r for r in list_recons(ws_root) if r["state"] == "done" and r["kind"] in ("reconstruct", "imported")]
 
 
 def open_volume(ws_root: str, rid: str):

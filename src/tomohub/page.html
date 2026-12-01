@@ -197,7 +197,7 @@ function paintLayout() {                              // selects that show a pan
   setSel($('cols'), 6, cols);
   const allRecs = (S.reconstructions || []).filter(r => r.state === 'done'), recOnly = allRecs.filter(r => r.kind !== 'fourier');
   const fillRec = (e, none) => { const pid0 = e.dataset.rec || e.dataset.against, only = pid0 && ['viewer', 'volume3d'].includes(S.scene.panels[pid0].type) ? allRecs : recOnly, ids = only.map(r => r.id), key = none + ids.join();
-    if (e.dataset.opts !== key) { e.innerHTML = `<option value="">${none}</option>` + only.map(r => `<option value="${r.id}">${r.kind === 'fourier' ? `${r.id}  Fourier of ${r.source}` : `${r.id}  c=${r.centre ?? ''} ${r.filter ?? ''}`}</option>`).join(''); e.dataset.opts = key; } };
+    if (e.dataset.opts !== key) { e.innerHTML = `<option value="">${none}</option>` + only.map(r => `<option value="${r.id}">${r.kind === 'fourier' ? `${r.id}  Fourier of ${r.source}` : r.kind === 'imported' ? `${r.id}  imported ${String(r.source || '').split('/').pop()}` : `${r.id}  c=${r.centre ?? ''} ${r.filter ?? ''}`}</option>`).join(''); e.dataset.opts = key; } };
   for (const e of document.querySelectorAll('[data-rec]')) if (document.activeElement !== e) { fillRec(e, 'newest'); e.value = S.scene.panels[e.dataset.rec].params.recon ?? ''; }
   for (const e of document.querySelectorAll('[data-gcur]')) e.checked = ((S.scene.panels[e.dataset.gcur].link || {}).cursor === 'global');
   for (const e of document.querySelectorAll('[data-mode]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.mode].params.mode;
@@ -288,10 +288,13 @@ function paintGroups() {                              // group selectors list th
 function paint() {                                    // redraw the content of every panel for the current state
   const g = S.scene.global, n = S.scan ? S.scan.n_projections : 0;
   $('slider').max = $('num').max = Math.max(0, n - 1); $('slider').value = $('num').value = g.projection;
+  const noProj = !!S.scan && n === 0;                 // a Reconstruction-only Workspace: nothing to scrub, no display mode, no projection panels to add
+  for (const e of [$('slider').parentElement, $('ang'), $('mode').parentElement, $('flat').parentElement]) e.style.display = noProj ? 'none' : '';
+  for (const o of $('add').options) if (['projection', 'sinogram', 'frame_stats', 'centre', 'reproj'].includes(o.value || o.text)) o.hidden = o.disabled = noProj;
   $('mode').value = g.mode; $('flat').value = g.flat;
   $('ang').textContent = S.scan && S.scan.angles ? `${(S.scan.angles.first + (S.scan.angles.last - S.scan.angles.first) * g.projection / Math.max(1, n - 1)).toFixed(2)}°` : '';
   const jobs = S.jobs.map(j => `${j.kind} ${j.done}/${j.total}`).join(', ');
-  $('status').innerHTML = (S.scan ? `${S.scan.name}: ${n} projections, ${S.scan.detector_shape.join('×')}, selection ${S.scan.selection.n_selected}/${n}, mask ${S.scan.detector_mask.pixels} px + ${S.scan.detector_mask.regions} regions` : 'no scan loaded — ask the agent to open_scan and apply sources.scan')
+  $('status').innerHTML = (S.scan ? (n === 0 ? `${S.scan.name}: reconstruction-only (no projections)` : `${S.scan.name}: ${n} projections, ${S.scan.detector_shape.join('×')}, selection ${S.scan.selection.n_selected}/${n}, mask ${S.scan.detector_mask.pixels} px + ${S.scan.detector_mask.regions} regions`) : 'no scan loaded — ask the agent to open_scan (or import_volume) and apply sources.scan')
     + (S.scan_proposed ? ' <b>(proposed layout, not yet confirmed)</b>' : '') + (jobs ? ` · running: ${jobs}` : '') + S.warnings.map(w => ` · <b>${w}</b>`).join('') + ` · RSS ${S.process_rss_gb} GB`;
   for (const [pid, p] of Object.entries(S.scene.panels)) {
     if (p.type === 'projection') requestTile(pid, g.projection);
