@@ -1,6 +1,6 @@
 # TomoHub image (GPU node)
 
-One image holds the viewer and everything its jobs need: ASTRA 2.3.1 (CUDA build) + astra-torch for reconstruction and re-projection, torch 2.8.0 for Fourier volumes, VTK 9.7.2 (EGL) for server-side 3D pictures, ffmpeg for movies.
+One image holds the viewer and everything its jobs need: ASTRA 2.3.1 (CUDA build) + CuPy + astra-torch for reconstruction and re-projection, torch 2.8.0 for Fourier volumes, VTK 9.7.2 (EGL) for server-side 3D pictures, ffmpeg for movies.
 The viewer runs on the GPU node and starts its jobs there: there is no scheduler integration, so the platform only has to run this one container with a GPU.
 
 ## Build and push (needs network; 10-20 min; ~10 GB)
@@ -44,4 +44,5 @@ Mount the checkout and shadow the installed copy: `-v /myhome/tomohub:/myhome/to
 ## Versions
 
 CUDA 12.9 runtime libraries from conda-forge (ASTRA) next to torch's own CUDA 12.8 wheels is the combination that runs on the A100 nodes. To change a version, change it in the Dockerfile, rebuild, run the smoke test.
+Build in a RunAI/Kubernetes job without Docker: `docker/kaniko_build.sh` (kaniko; needs a Docker Hub token in `/myhome/.dockerhub/config.json`; see its header).
 `ASTRA_TORCH_REF` (build argument) is the pinned astra-torch commit.
