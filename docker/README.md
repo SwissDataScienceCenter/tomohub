@@ -6,15 +6,15 @@ The viewer runs on the GPU node and starts its jobs there: there is no scheduler
 ## Build and push (needs network; 10-20 min; ~10 GB)
 
 ```
-docker build -f docker/Dockerfile -t <dockerhub-user>/tomohub:0.1 .
-docker push <dockerhub-user>/tomohub:0.1
+docker build -f docker/Dockerfile -t lfbarba/tomohub:0.1 .
+docker push lfbarba/tomohub:0.1
 ```
 Build-time checks fail the build early: ASTRA must be the CUDA build, the VTK wheel must have EGL, every TomoHub module must import, ffmpeg must have libx264.
 
 ## Check on a GPU machine (exit code 0 = fine)
 
 ```
-docker run --rm --gpus all <dockerhub-user>/tomohub:0.1 python /opt/tomohub/smoke_test.py
+docker run --rm --gpus all lfbarba/tomohub:0.1 python /opt/tomohub/smoke_test.py
 ```
 It starts the viewer on a synthetic phantom and drives it through MCP: GPU reconstruction (ASTRA), pyramid, re-projection, Fourier volume, a movie. Server-side 3D snapshots are checked last and only warn
 (they need the NVIDIA `graphics` driver capability; the browser draws the 3D panels itself either way).
@@ -23,7 +23,7 @@ It starts the viewer on a synthetic phantom and drives it through MCP: GPU recon
 
 ```
 docker run --rm --gpus all -p 8090:8090 -p 8775:8775 \
-    -v /big/disk/workspaces:/workspaces -v /path/to/data:/data:ro <dockerhub-user>/tomohub:0.1
+    -v /big/disk/workspaces:/workspaces -v /path/to/data:/data:ro lfbarba/tomohub:0.1
 ```
 UI `http://localhost:8090/`, MCP `http://localhost:8775/mcp` (`claude mcp add --transport http tomohub http://localhost:8775/mcp`). There is **no login**: publish the ports only on a trusted network, or forward them (ssh, `runai workspace port-forward`).
 `/workspaces` (Workspaces: reconstructions are GBs each, mount a big disk) and `/data` (read-only data the viewer may open) are the defaults of the command; override the command to change them, e.g.
@@ -34,7 +34,7 @@ Without `--gpus all` (or on a node without NVIDIA drivers) the viewer still star
 ## RunAI
 
 Use the image in place of `scripts/tomohub_launcher.sh` (nothing to install at start):
-`runai workspace submit NAME -i <dockerhub-user>/tomohub:0.1 -p <project> --gpu-request-type portion --gpu-portion-request 0.5 --node-type A100 --large-shm --cpu-core-request 4 --cpu-core-limit 10 --cpu-memory-limit 64G --preemptibility preemptible --command -- tomohub serve --workspace /mydata/... --root /mydata --host 0.0.0.0`
+`runai workspace submit NAME -i lfbarba/tomohub:0.1 -p <project> --gpu-request-type portion --gpu-portion-request 0.5 --node-type A100 --large-shm --cpu-core-request 4 --cpu-core-limit 10 --cpu-memory-limit 64G --preemptibility preemptible --command -- tomohub serve --workspace /mydata/... --root /mydata --host 0.0.0.0`
 (under RunAI the page is also served under `/$RUNAI_PROJECT/$RUNAI_JOB_NAME/`).
 
 ## Development

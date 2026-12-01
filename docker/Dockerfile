@@ -1,11 +1,11 @@
 # TomoHub on a GPU node: the viewer (browser page + MCP server) and every job it starts (ASTRA reconstruction and re-projection, torch Fourier volumes, pyramids, movies).
 #
 # Build (from the repository root; needs network access, takes 10-20 minutes, the image is about 10 GB):
-#     docker build -f docker/Dockerfile -t <dockerhub-user>/tomohub:0.1 .
+#     docker build -f docker/Dockerfile -t lfbarba/tomohub:0.1 .
 # Check it on a machine with an NVIDIA GPU (a few minutes, exit code 0 = fine):
-#     docker run --rm --gpus all <dockerhub-user>/tomohub:0.1 python /opt/tomohub/smoke_test.py
+#     docker run --rm --gpus all lfbarba/tomohub:0.1 python /opt/tomohub/smoke_test.py
 # Run it:
-#     docker run --rm --gpus all -p 8090:8090 -p 8775:8775 -v /big/disk/workspaces:/workspaces -v /path/to/data:/data:ro <dockerhub-user>/tomohub:0.1
+#     docker run --rm --gpus all -p 8090:8090 -p 8775:8775 -v /big/disk/workspaces:/workspaces -v /path/to/data:/data:ro lfbarba/tomohub:0.1
 # (UI http://localhost:8090/, MCP http://localhost:8775/mcp. There is no login: do not publish these ports on an untrusted network.)
 #
 # Stack (the combination validated on the A100 nodes, 2026-11): Python 3.10, CUDA 12.9 runtime libraries from conda-forge for ASTRA 2.3.1 (the CUDA build, not the CPU build),
