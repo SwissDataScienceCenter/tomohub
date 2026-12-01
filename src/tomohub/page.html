@@ -107,7 +107,7 @@ function build() {
          `<select data-metric=${pid} title="what to plot per slice"><option value=rms>RMS</option><option value=relative>relative</option><option value=correlation>correlation</option></select><select data-pv=${pid} title="the Slice viewer whose z cursor this follows and sets"></select>` : '') +
       (p.type === 'ortho' ? `<select data-pv=${pid} title="the Slice viewer whose Cursor, colour range and zoom this shows"></select> <label class=lk title="follow the global slice sliders in the header"><input type=checkbox data-gcur=${pid}> global</label> <span class=lk>view</span><select data-grp="${pid}:camera" title="camera link group: 3D panels in one group turn together"></select> <button data-camreset=${pid} title="default view">reset view</button>` : '') +
       (p.type === 'volume3d' ? `<select data-rec=${pid} title="Reconstruction or Fourier volume"></select><select data-mode=${pid} title="volume rendering or iso-surface"><option value=volume>volume</option><option value=iso>iso-surface</option></select>` +
-         ` opacity <input type=range min=0 max=1 step=0.05 style="width:6em" data-op=${pid}> threshold <input type=range min=0 max=0.95 step=0.05 style="width:6em" data-thr=${pid}> <span class=lk>view</span><select data-grp="${pid}:camera" title="camera link group: 3D panels in one group turn together"></select> <button data-camreset=${pid} title="default view">reset view</button>` : '') +
+         ` opacity <input type=range min=0 max=1 step=0.05 style="width:6em" data-op=${pid}> <span data-thrw=${pid}>threshold <input type=range min=0 max=0.95 step=0.05 style="width:6em" data-thr=${pid}></span><span data-levw=${pid} style="display:none" title="iso-surface level, as a fraction of the colour range">level <input type=range min=0 max=1 step=0.005 style="width:9em" data-lev=${pid}> <span class=lk data-levn=${pid}></span></span> <span class=lk>view</span><select data-grp="${pid}:camera" title="camera link group: 3D panels in one group turn together"></select> <button data-camreset=${pid} title="default view">reset view</button>` : '') +
       (p.type === 'movie' ? `<select data-mv=${pid} title="which movie"></select> <label class=lk><input type=checkbox data-loop=${pid}> loop</label> <button data-fs=${pid} title="play full screen">full screen</button> <a data-dl=${pid} style="font-size:12px" target=_blank rel=noopener title="open the file in a new tab">open</a> <a data-dd=${pid} style="font-size:12px" download title="save the file">download</a>` : '') +
       (p.type === 'spectrum' ? `<select data-show=${pid} title="what to plot"><option value=power>power spectrum</option><option value=correlation>ring correlation</option></select>` +
          `<input data-recs=${pid} style="width:9em" placeholder="r1,r2 (empty = all)" title="which Reconstructions, comma separated; empty = all finished (at most 6)"><select data-against=${pid} title="correlation: the reference Reconstruction"></select> <label class=lk title="remove the in-plane shift between the Reconstructions first"><input type=checkbox data-align=${pid}> align</label>` : '') +
@@ -152,6 +152,10 @@ function build() {
   for (const e of g.querySelectorAll('[data-gcur]')) e.onchange = () => { const pid = e.dataset.gcur, t = S.scene.panels[pid].type; patch({panels: {[pid]: {link: {cursor: e.checked ? 'global' : (t === 'viewer' ? 'vol' : null)}}}}, 'global slice cursor'); };
   for (const e of g.querySelectorAll('[data-mode]')) e.onchange = () => patch({panels: {[e.dataset.mode]: {params: {mode: e.value}}}}, 'mode');
   for (const e of g.querySelectorAll('[data-op]')) e.onchange = () => patch({panels: {[e.dataset.op]: {params: {opacity: +e.value}}}}, 'opacity');
+  for (const e of g.querySelectorAll('[data-lev]')) e.oninput = () => { const pid = e.dataset.lev, p = S.scene.panels[pid], rg = levRange(pid); if (!rg) return;      // the iso-surface level: moves while dragging (debounced), like the camera
+    const v = rg[0] + +e.value * (rg[1] - rg[0]), lv = (p.params.levels && p.params.levels.length ? p.params.levels : [v]).slice(); lv[0] = v;
+    document.querySelector(`[data-levn="${pid}"]`).textContent = v.toPrecision(3) + (lv.length > 1 ? ` (+${lv.length - 1} more)` : '');
+    clearTimeout(e._t); e._t = setTimeout(() => patch({panels: {[pid]: {params: {levels: lv}}}}, 'iso level'), 120); };
   for (const e of g.querySelectorAll('[data-thr]')) e.onchange = () => patch({panels: {[e.dataset.thr]: {params: {threshold: +e.value}}}}, 'threshold');
   for (const e of g.querySelectorAll('[data-camreset]')) e.onclick = () => glResetView(e.dataset.camreset);
   for (const e of g.querySelectorAll('img[data-cam]')) camAttach(e.dataset.cam, e);
@@ -196,6 +200,15 @@ function relayout(mutate, note, extra = {}, cols = S.scene.layout.columns) {
 function movePanel(from, to) {                        // `from` takes the place of `to` in the reading order
   relayout(items => { const a = items.findIndex(x => x.pid === from), b = items.findIndex(x => x.pid === to), [it] = items.splice(a, 1); items.splice(b, 0, it); return items; }, 'move panel');
 }
+function levRange(pid) { const p = S.scene.panels[pid]; return Array.isArray(p.params.range) ? p.params.range : (GL3[pid] && GL3[pid].range) || null; }
+function levSync(pid) {                                           // iso-surface mode: a level slider instead of the threshold (that is for volume rendering)
+  const p = S.scene.panels[pid], lw = document.querySelector(`[data-levw="${pid}"]`); if (!p || p.type !== 'volume3d' || !lw) return;
+  const iso = p.params.mode === 'iso'; document.querySelector(`[data-thrw="${pid}"]`).style.display = iso ? 'none' : ''; lw.style.display = iso ? '' : 'none';
+  const sl = lw.querySelector('[data-lev]'), rg = levRange(pid); sl.disabled = !rg; if (!rg) return;
+  const lv = p.params.levels && p.params.levels.length ? p.params.levels : [rg[0] + 0.5 * (rg[1] - rg[0])];
+  if (document.activeElement !== sl) sl.value = (lv[0] - rg[0]) / ((rg[1] - rg[0]) || 1);
+  lw.querySelector('[data-levn]').textContent = lv[0].toPrecision(3) + (lv.length > 1 ? ` (+${lv.length - 1} more)` : '');
+}
 function paintLayout() {                              // selects that show a panel's size, colormap and row (unless being edited)
   const cols = S.scene.layout.columns;
   const setSel = (e, opts, v) => { if (document.activeElement === e) return; if (e.dataset.n !== String(opts)) { e.innerHTML = Array.from({length: opts}, (_, k) => `<option>${k + 1}</option>`).join(''); e.dataset.n = opts; } e.value = v; };
@@ -210,6 +223,7 @@ function paintLayout() {                              // selects that show a pan
   for (const e of document.querySelectorAll('[data-mode]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.mode].params.mode;
   for (const e of document.querySelectorAll('[data-op]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.op].params.opacity;
   for (const e of document.querySelectorAll('[data-thr]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.thr].params.threshold;
+  for (const [pid, p] of Object.entries(S.scene.panels)) if (p.type === 'volume3d') levSync(pid);
   for (const e of document.querySelectorAll('[data-align]')) e.checked = !!S.scene.panels[e.dataset.align].params.align;
   for (const e of document.querySelectorAll('[data-ab]')) if (document.activeElement !== e) { const [pid, k] = e.dataset.ab.split(':'), key = 'ab' + recOnly.map(r => r.id).join(); if (e.dataset.opts !== key) { e.innerHTML = '<option value="">auto</option>' + recOnly.map(r => `<option value="${r.id}">${r.id}</option>`).join(''); e.dataset.opts = key; } e.value = S.scene.panels[pid].params[k] ?? ''; }
   for (const e of document.querySelectorAll('[data-metric]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.metric].params.metric;
@@ -711,7 +725,7 @@ async function glPaint(pid) {                                     // state -> da
   const st = glState(pid); if (!st || !S.scene.panels[pid]) return; const o = glParams(pid), p = S.scene.panels[pid], info = $('gi' + pid);
   const meta = await glMeta(o.recon); if (!meta || !meta.recon) { if (info) info.textContent = 'no finished Reconstruction yet'; return; }
   st.meta = meta; st.o = o; st.lut = await getLut(o.cmap);
-  const rg = Array.isArray(o.range) ? o.range : (meta.range || [0, 1]); st.range = rg;
+  const rg = Array.isArray(o.range) ? o.range : (meta.range || [0, 1]); st.range = rg; if (o.type === 'volume3d') levSync(pid);
   if (!st.drag || !st.cam) st.cam = {azimuth: 35, elevation: 25, zoom: 1, ...(p.params.camera || {})};
   if (o.type === 'ortho') {
     const cur = o.cursor || meta.shape.map(s => s >> 1);

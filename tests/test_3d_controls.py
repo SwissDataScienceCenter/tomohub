@@ -42,3 +42,31 @@ def test_reset_view_and_colormap_chooser(server3d):
         assert pg.evaluate("GL3.p2.o.cmap") == "magma", pg.evaluate("GL3.p2.o.cmap")
         assert stats("p2") != before
         assert not errors, errors
+
+
+def test_iso_surface_mode_has_a_level_slider_instead_of_the_threshold(server3d):
+    from test_e2e import http
+    ui = server3d
+    with pw.sync_playwright() as p:
+        br = p.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+        pg = br.new_page(viewport={"width": 1300, "height": 2000}); errors = []
+        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None); pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(f"http://127.0.0.1:{ui}/")
+        pg.wait_for_function("(() => { const b = GL3.p3; return b && b.vol; })()", timeout=60000)
+        state = lambda: json.loads(http(ui, "state")[2])["scene"]["panels"]["p3"]["params"]
+        shown = lambda sel: pg.evaluate(f"getComputedStyle(document.querySelector('{sel}')).display !== 'none'")
+        stats = lambda: pg.evaluate("""() => { const c = document.querySelector('canvas[data-gl=p3]'), t = document.createElement('canvas'); t.width = c.width; t.height = c.height;
+            const x = t.getContext('2d'); x.drawImage(c, 0, 0); const d = x.getImageData(0, 0, t.width, t.height).data; let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * (i % 97); return s; }""")
+        assert state()["mode"] == "volume" and shown("[data-thrw=p3]") and not shown("[data-levw=p3]")
+        pg.select_option("[data-mode=p3]", "iso"); time.sleep(2.0)
+        assert state()["mode"] == "iso" and not shown("[data-thrw=p3]") and shown("[data-levw=p3]")
+        rg = pg.evaluate("GL3.p3.range")
+        before = stats()
+        pg.evaluate("(() => { const e = document.querySelector('[data-lev=p3]'); e.value = 0.8; e.dispatchEvent(new Event('input')); })()"); time.sleep(2.5)
+        lv = state()["levels"]
+        assert lv and abs(lv[0] - (rg[0] + 0.8 * (rg[1] - rg[0]))) < 1e-4 * abs(rg[1] - rg[0]) + 1e-6, (lv, rg)
+        assert stats() != before                                                  # the surface moved
+        assert abs(float(pg.evaluate("document.querySelector('[data-lev=p3]').value")) - 0.8) < 0.01
+        pg.select_option("[data-mode=p3]", "volume"); time.sleep(2.0)
+        assert shown("[data-thrw=p3]") and not shown("[data-levw=p3]")
+        assert not errors, errors
