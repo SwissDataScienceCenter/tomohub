@@ -40,11 +40,16 @@ def build(hub) -> MCPServer:
     def text(o):
         return json.dumps(o, default=str)
 
-    def guarded(fn):
+    def guarded(fn, tool: str = "", edit: bool = False):
+        """Runs one tool call. While it runs the page shows that the agent is working (`edit`: it changes things, so the page is also made read-only, like in the tt-viewer)."""
+        token = hub.agent_begin(tool, edit) if tool else None
         try:
             return fn()
         except TomoHubError as e:
             raise ToolError(text(e.to_dict())) from e
+        finally:
+            if token is not None:
+                hub.agent_end(token)
 
     def reply(result=None) -> str:
         return text({"status": hub.status(), "result": result})
@@ -57,12 +62,12 @@ def build(hub) -> MCPServer:
     @mcp.tool()
     def list_data(path: str) -> str:
         """List a folder under the allowed roots (TIFF folders with their log, HDF5, npy) or describe a file; header information only."""
-        return text({"listing": guarded(lambda: hub.guard.list(path))})
+        return text({"listing": guarded(lambda: hub.guard.list(path), "list_data")})
 
     @mcp.tool()
     def open_scan(workspace: str, path: str | None = None, spec: dict | None = None) -> str:
         """Create or reopen the Workspace `workspace`. With `path` (a TIFF folder) a scan.json is proposed from its log, with the evidence; or pass a full `spec`."""
-        return reply(guarded(lambda: hub.open_scan(workspace, path, spec)))
+        return reply(guarded(lambda: hub.open_scan(workspace, path, spec), "open_scan", edit=True))
 
     @mcp.tool()
     def import_volume(workspace: str, path: str, dataset: str | None = None, link: bool = False, dry_run: bool = False) -> str:
@@ -70,41 +75,41 @@ def build(hub) -> MCPServer:
         Reconstruction (viewer, ortho, volume3d, spectrum, slice_error panels; analyze compare_recons / spectrum; run_job fourier and movie). A new Workspace is created without projections; an
         existing one gets one more Volume. path: .npy (3D), .h5/.hdf5 (with `dataset`), a multi-page .tif/.tiff, or a folder of TIFF slices; axis 0 is the axial z; stored as float32. `link`: symlink
         a float32 C-order .npy instead of copying (the source must stay). The copy is a job: poll it with jobs(poll, id). dry_run states the size first. Then apply sources.scan = {workspace: ...}."""
-        return reply(guarded(lambda: hub.import_volume(workspace, path, dataset, link, dry_run)))
+        return reply(guarded(lambda: hub.import_volume(workspace, path, dataset, link, dry_run), "import_volume", edit=True))
 
     @mcp.tool()
     def scan_edit(patch: dict, note: str = "") -> str:
         """Merge-patch the Scan's analysis state: selection, detector_mask, angles, geometry, pixel_size_um, rotation_centre, notes, confirmed. Validated first; logged."""
-        return reply(guarded(lambda: hub.scan_edit(patch, "agent", note)))
+        return reply(guarded(lambda: hub.scan_edit(patch, "agent", note), "scan_edit", edit=True))
 
     @mcp.tool()
     def apply(patch: dict, note: str = "") -> str:
         """Apply an RFC 7396 merge-patch to the Scene, atomically."""
-        return reply(guarded(lambda: hub.apply(patch, "agent", note)))
+        return reply(guarded(lambda: hub.apply(patch, "agent", note), "apply", edit=True))
 
     @mcp.tool()
     def snapshot(panel: str, width: int = 480, height: int = 360) -> list:
         """An image of one panel (default 480x360, max 1600) plus its parameters."""
-        r, p = guarded(lambda: hub.snapshot(panel, width, height))
+        r, p = guarded(lambda: hub.snapshot(panel, width, height), "snapshot")
         return [reply({"panel": {"id": panel, "type": p["type"], "params": p["params"]}, "size": list(r.size)}), Image(data=r.png, format="png")]
 
     @mcp.tool()
     def probe(panel: str, target: dict) -> str:
         """Numbers at a place. projection panel: {"pixel": [row, col], "projection": optional} gives raw counts, dark, flat, corrected and attenuation;
         frame_stats / sinogram: {"projection": i} gives that frame's statistics."""
-        return reply(guarded(lambda: hub.probe(panel, target)))
+        return reply(guarded(lambda: hub.probe(panel, target), "probe"))
 
     @mcp.tool()
     def describe(panel: str) -> str:
         """Statistics of what a panel shows: range, percentiles, mask fraction, whether the current projection is in the Selection; frame_stats lists outlier frames (proposals)."""
-        return reply(guarded(lambda: hub.describe(panel)))
+        return reply(guarded(lambda: hub.describe(panel), "describe"))
 
     @mcp.tool()
     def analyze(what: str, key: str = "mean", k: float = 5.0, mode: str = "counts", params: dict | None = None) -> str:
         """Proposals that change nothing: what = outlier_frames (key: mean|p50|p95|p99|p999|max|max_over_p99, k robust sigmas), hot_pixels, flat_report,
         rotation_centre (params: method = mirror | sweep | com, plus the Centre panel's parameters: row, from_col, to_col, step, filter, pad_factor, metric, bin,
         max_views, destripe, rows), compare_recons (params {a: id, b: id}: RMS/mean difference, correlation, PSNR and the RMS per z slice of two Reconstructions on the same Grid), reprojection (params {recon, against, top}: the projection error of a finished re-projection, with the worst projections and rows; `against` adds a second Reconstruction and the RMS ratio - an independent check of the Rotation centre for 360 degree scans, not a held-out metric), spectrum (params {recons: [ids], against, slices, bins, align}: align removes the in-plane shift between each Reconstruction and `against` before the correlation, and the shift is reported; radial power spectrum per band, noise floor and the Fourier ring correlation of each Reconstruction with `against`, with the frequencies where it falls below 0.5 and 0.143 - agreement between Reconstructions, not a resolution against a truth). A sweep takes a while: the first call starts it and returns `computing`; call again with the same params. Commit a result with scan_edit."""
-        return reply(guarded(lambda: hub.analyze(what, key=key, k=k, mode=mode, params=params)))
+        return reply(guarded(lambda: hub.analyze(what, key=key, k=k, mode=mode, params=params), "analyze"))
 
     @mcp.tool()
     def run_job(kind: str, params: dict | None = None) -> str:
@@ -113,22 +118,22 @@ def build(hub) -> MCPServer:
         metric (the result says so) and the numpy reference is slow on big scans. kind = fourier: the centred 3D Fourier transform of a finished Reconstruction as a new Volume f<k> (params {recon, rows [r0, r1], crop [y0, y1, x0, x1], window hann|tukey|none, quantity log_amplitude|amplitude, backend, dry_run, force}; the estimate is stated by dry_run; view it in a `viewer` panel with recon f<k>: its Cursor is a frequency). kind = reconstruct; params = the Recipe (filter, pad_factor, destripe, rows [first, stop), bin, centre, dtype,
         backend) or {"resume": id} for an interrupted job; the Rotation centre defaults to the Scan's committed one. Add "dry_run": true to see the resolved Recipe and the
         cost (volume size, CPU seconds if it would run on the numpy reference) without starting; state a heavy job's size to the person before launching it."""
-        return reply(guarded(lambda: hub.run_job(kind, params)))
+        return reply(guarded(lambda: hub.run_job(kind, params), "run_job", edit=True))
 
     @mcp.tool()
     def jobs(action: str = "list", id: str | None = None) -> str:
         """Reconstruction, re-projection and Fourier-volume jobs of the open Scan's Workspace: action = list | poll (id: state, rows done, seconds, meta, the log's tail if it failed) | cancel (id). A re-projection's id is 'reproj:<recon id>'."""
-        return reply(guarded(lambda: hub.jobs_info(action, id)))
+        return reply(guarded(lambda: hub.jobs_info(action, id), "jobs"))
 
     @mcp.tool()
     def reload_sources() -> str:
         """Forget cached Scans and derived data after files changed on disk."""
-        return reply(hub.reload_sources())
+        return reply(guarded(hub.reload_sources, "reload_sources", edit=True))
 
     @mcp.tool()
     def undo(steps: int = 1) -> str:
         """Step back through the last 20 Scene versions (not Scan edits: those are in the Workspace's history/)."""
-        return reply({"undone": hub.undo(steps)})
+        return reply({"undone": guarded(lambda: hub.undo(steps), "undo", edit=True)})
 
     @mcp.tool()
     def history() -> str:

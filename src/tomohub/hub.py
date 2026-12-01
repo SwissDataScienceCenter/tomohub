@@ -55,10 +55,33 @@ class Hub:
         self.procs: dict = {}           # (workspace root, recon id) -> worker Popen; (root, id, 'pyramid') for pyramid builders
         self._levels: dict = {}         # (root, id) -> (pyramid.json mtime, meta, {level: memmap})
         self.warnings: list = []
+        self._agent_calls: dict = {}    # token -> (tool, edits?, started): the agent's tool calls that are running now (the page shows them; no hub lock is taken to read them)
+        self._agent_mutex = threading.Lock()
+        self._agent_seq = 0
         self.gl = gl3d.Renderer()        # the 3D renderer worker (started on first use)
         self.scene = Scene(scene_path, limits_for=self._limits_for)
         if self.scene.restore_warning:
             self.warnings.append(self.scene.restore_warning)
+
+    # ------------------------------------------------------------------ what the agent is doing now (shown by the page)
+    def agent_begin(self, tool: str, edits: bool) -> int:
+        with self._agent_mutex:
+            self._agent_seq += 1
+            self._agent_calls[self._agent_seq] = (tool, bool(edits), time.time())
+            return self._agent_seq
+
+    def agent_end(self, token: int) -> None:
+        with self._agent_mutex:
+            self._agent_calls.pop(token, None)
+
+    def agent_activity(self) -> dict:
+        """{busy, editing, tool, seconds}: `editing` while a call that changes things runs (the page then refuses the person's edits, so the two never edit at once)."""
+        with self._agent_mutex:
+            calls = sorted(self._agent_calls.values(), key=lambda c: c[2])
+        if not calls:
+            return {"busy": False, "editing": False, "tool": None, "seconds": 0.0, "calls": 0}
+        shown = next((c for c in calls if c[1]), calls[0])
+        return {"busy": True, "editing": any(c[1] for c in calls), "tool": shown[0], "seconds": round(time.time() - min(c[2] for c in calls), 1), "calls": len(calls)}
 
     # ------------------------------------------------------------------ scan access
     def _check_name(self, name):

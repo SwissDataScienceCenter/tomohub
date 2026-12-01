@@ -18,8 +18,15 @@ input[data-idx]::-webkit-inner-spin-button,input[data-idx]::-webkit-outer-spin-b
 .wrap{position:relative} .mark{position:absolute;pointer-events:none;display:none}
 canvas,img.p{width:100%;display:block;background:#222;image-rendering:pixelated} img.p{cursor:crosshair;image-rendering:auto}
 .flag{color:var(--warn);font-weight:700} #msg{color:var(--warn);padding:0 16px;min-height:1em}
+#veil{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;background:rgba(128,128,140,.42);cursor:progress}
+#veil .box,#looking{display:flex;align-items:center;gap:12px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.28);padding:14px 20px;font-size:15px}
+#looking{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:40;display:none;padding:6px 14px;font-size:13px;pointer-events:none}
+.spin{width:20px;height:20px;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .9s linear infinite;flex:none} #looking .spin{width:14px;height:14px;border-width:2px}
+@keyframes spin{to{transform:rotate(360deg)}} #veil small,#looking small{color:#888}
 @media (max-width:700px){#grid{grid-template-columns:1fr!important}}
 </style>
+<div id=veil role=alert aria-live=assertive><div class=box><div class=spin></div><div><b>The agent is editing the scene…</b><br><small id=veilsub></small></div></div></div>
+<div id=looking role=status><div class=spin></div><span>The agent is looking… <small id=lookingsub></small></span></div>
 <header><h1>TomoHub</h1>
  <label>projection <input id=slider type=range min=0 max=0 value=0> <input id=num type=number min=0 style="width:5em"></label>
  <span id=ang></span>
@@ -867,5 +874,19 @@ $('cols').onchange = () => relayout(items => items, 'columns', {}, +$('cols').va
 $('undo').onclick = () => api('undo', {}).then(refresh);
 let hadJobs = false;
 setInterval(async () => { try { const s = await api('state'); const was = hadJobs; hadJobs = s.jobs.length > 0; if (s.version !== version || s.jobs.length || was) { S = s; version = s.version; if (JSON.stringify(Object.keys(s.scene.panels)) !== JSON.stringify(Object.keys(S.scene.panels))) sig = ''; await refresh(); } } catch (e) {} }, 1500);
+// ---- what the agent is doing: a call that changes things covers the page (the person's edits are refused meanwhile, as in the tt-viewer); a look shows a small notice.
+// Polled often and answered without the hub lock, so it works exactly when the page is otherwise stuck behind the agent's call.
+let agentWas = false;
+const TOOL_WORDS = {apply: 'changing panels', scan_edit: 'editing the scan', open_scan: 'opening a scan', import_volume: 'importing a volume', run_job: 'starting a job', undo: 'undoing', reload_sources: 'reloading',
+                    snapshot: 'taking a snapshot', probe: 'probing', describe: 'describing a panel', analyze: 'analysing', jobs: 'checking jobs', list_data: 'listing files'};
+setInterval(async () => {
+  try {
+    const a = await (await fetch('agent', {cache: 'no-store'})).json(), what = a.tool ? (TOOL_WORDS[a.tool] || a.tool) + (a.seconds >= 2 ? ` · ${a.seconds.toFixed(0)} s` : '') : '';
+    $('veil').style.display = a.busy && a.editing ? 'flex' : 'none'; $('looking').style.display = a.busy && !a.editing ? 'flex' : 'none';
+    $('veilsub').textContent = $('lookingsub').textContent = what;
+    if (agentWas && !a.busy) refresh().catch(() => {});                                  // the agent has finished: show what it did without waiting for the slow poll
+    agentWas = a.busy;
+  } catch (e) {}
+}, 400);
 refresh();
 </script>
