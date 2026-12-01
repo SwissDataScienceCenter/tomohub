@@ -132,9 +132,9 @@ def test_viewer_draws_zooms_pans_and_moves_the_crosshair(vserver):
                 let n = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i] > 90) n++; return n; }""", plane)
         pg.wait_for_function("(() => { const c = document.querySelector(\"canvas[data-vc='p1:z']\"); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4 * 97) if (d[i] > 90) return true; return false; })()", timeout=20000)
         assert lit("z") > 5
-        # the planes are as tall as they need: the y plane (20 rows x 340 columns) is a thin strip, the z plane is not
+        # the coronal and sagittal canvases split the axial plane height (the thin y plane, 20 rows x 340 columns, is centred in its canvas)
         hz, hy = pg.evaluate("document.querySelector(\"canvas[data-vc='p1:z']\").getBoundingClientRect().height"), pg.evaluate("document.querySelector(\"canvas[data-vc='p1:y']\").getBoundingClientRect().height")
-        assert hy < hz / 3
+        assert 0.4 * hz < hy <= 0.5 * hz
         # clicking sets the crosshair, committed after a moment
         box = pg.locator("canvas[data-vc='p1:z']").bounding_box()
         pg.mouse.click(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.25)

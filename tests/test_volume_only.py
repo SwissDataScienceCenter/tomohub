@@ -219,3 +219,47 @@ def test_the_page_hides_the_projection_controls_and_draws_the_volume(tmp_path):
             assert not errors, errors
     finally:
         stop(proc)
+
+
+def test_coronal_and_sagittal_canvases_split_the_axial_height_whatever_their_shape(tmp_path):
+    """A thin volume's coronal/sagittal planes are short; their canvases are still half the axial plane's height each (the plane is centred in it), so zooming has room."""
+    import os
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/myhome/tt_viewer/.browsers")
+    from test_3d import pw
+    from test_e2e import free_port, http, start, stop
+    ws, ui, mp = tmp_path / "ws", free_port(), free_port()
+    h = Hub(str(ws), read_roots=[str(tmp_path)])
+    thin = np.zeros((12, 96, 96), np.float32)
+    thin[2:10, 20:76, 20:76] = 1.0                                                              # a slab: bright across the middle rows of the coronal and sagittal planes
+    thin += 0.01 * np.random.default_rng(0).normal(size=thin.shape).astype(np.float32)
+    np.save(tmp_path / "thin.npy", thin)
+    rid = h.import_volume("rv", str(tmp_path / "thin.npy"))["id"]
+    assert wait(h, rid)["state"] == "done"
+    for _ in range(100):
+        if h.volume_meta(rid)["pyramid"]["state"] == "done":
+            break
+        time.sleep(0.1)
+    proc = start(ws, tmp_path, ui, mp, tmp_path / "s.log")
+    try:
+        http(ui, "apply", {"patch": {"sources": {"scan": {"workspace": "rv"}}, "panels": {"new:a": {"type": "viewer", "grid": {"row": 0, "col": 0, "w": 2, "h": 1}, "params": {"recon": rid}}}}})
+        with pw.sync_playwright() as p:
+            pg = p.chromium.launch().new_page(viewport={"width": 1300, "height": 1000})
+            pg.goto(f"http://127.0.0.1:{ui}/")
+            pg.wait_for_function("document.querySelectorAll('[data-vc]').length >= 3", timeout=30000)
+            time.sleep(1.5)
+            box = lambda a: pg.evaluate(f"(() => {{ const e = document.querySelector('[data-vp=\"p1:{a}\"]').getBoundingClientRect(), c = document.querySelector('[data-vc=\"p1:{a}\"]').getBoundingClientRect(); return [e.top, e.bottom, c.width, c.height]; }})()")
+            z, y, x = box("z"), box("y"), box("x")
+            assert abs(y[3] - x[3]) <= 1 and y[3] > 0.3 * z[3]                                   # the same, and far taller than the 12/96 voxels of the plane would need
+            assert abs(x[1] - z[1]) <= 2 and abs(y[0] - z[0]) <= 2                                # the right column starts and ends with the axial plane
+            assert abs(y[2] - x[2]) <= 1
+            sample = """() => { const c = document.querySelector("canvas[data-vc='p1:y']"), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, W = c.width, H = c.height;
+                const row = y => { let n = 0; for (let x = 0; x < W; x++) if (d[(y * W + x) * 4] > 90) n++; return n / W; }; return {top: row(Math.round(H * 0.08)), mid: row(Math.round(H * 0.5)), H}; }"""
+            for _ in range(60):                                                                   # tiles arrive and are drawn
+                rows = pg.evaluate(sample)
+                if rows["mid"] > 0.2:
+                    break
+                time.sleep(0.25)
+
+            assert rows["top"] < 0.02 and rows["mid"] > 0.2, rows                                    # the plane sits in the middle of its canvas, the rest is background
+    finally:
+        stop(proc)
