@@ -13,6 +13,7 @@ python -m venv .venv && .venv/bin/pip install -e . && .venv/bin/pip install pyte
 UI on http://127.0.0.1:8090/ (also under `/$RUNAI_PROJECT/$RUNAI_JOB_NAME/` in a RunAI pod: open it with the trailing slash), MCP on http://127.0.0.1:8775/mcp.
 Register with Claude Code: `claude mcp add --transport http tomohub http://127.0.0.1:8775/mcp`.
 Deployment model: the viewer runs on the GPU node and its jobs (reconstruction, re-projection, Fourier, pyramids, movies) run on that same machine; there is no remote dispatch. `spike/pod_serve_test.sh` runs the whole workflow on a GPU node through MCP (passed 2026-11-30 on an A100 pod).
+Container image for a GPU node (everything installed, built from `docker/Dockerfile`; see `docker/README.md`, smoke test `docker/smoke_test.py`).
 In a RunAI pod start it through `scripts/tomohub_launcher.sh` (it installs the GL libraries the pip VTK wheel needs). Do not expose the external URL without `authusers=`.
 
 ## Tests

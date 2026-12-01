@@ -1,0 +1,11 @@
+.git
+.venv
+.browsers
+.pytest_cache
+**/__pycache__
+**/*.egg-info
+spike
+tests
+docs
+scripts
+*.log
