@@ -70,3 +70,30 @@ def test_iso_surface_mode_has_a_level_slider_instead_of_the_threshold(server3d):
         pg.select_option("[data-mode=p3]", "volume"); time.sleep(2.0)
         assert shown("[data-thrw=p3]") and not shown("[data-levw=p3]")
         assert not errors, errors
+
+
+def test_3d_zoom_needs_cmd_or_ctrl_so_the_plain_wheel_scrolls_the_page(server3d):
+    from test_e2e import http
+    ui = server3d
+    with pw.sync_playwright() as p:
+        br = p.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+        pg = br.new_page(viewport={"width": 1300, "height": 700}); errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(f"http://127.0.0.1:{ui}/")
+        pg.wait_for_function("(() => { const a = GL3.p2, b = GL3.p3; return a && a.planes.z && b && b.vol; })()", timeout=60000)
+        zoom = lambda pid: pg.evaluate(f"GL3.{pid}.cam.zoom")
+        def over(pid):                                                                      # scroll the panel into view, then a point on its canvas
+            pg.evaluate("(pid) => document.querySelector('canvas[data-gl=' + pid + ']').scrollIntoView({block: 'start'})", pid); time.sleep(0.3)
+            return pg.evaluate("(pid) => { const r = document.querySelector('canvas[data-gl=' + pid + ']').getBoundingClientRect(); return [r.left + r.width / 2, r.top + Math.min(r.height / 2, 150)]; }", pid)
+        for pid in ("p3", "p2"):
+            z0, (x, y), s0 = zoom(pid), over(pid), pg.evaluate("window.scrollY")
+            pg.mouse.move(x, y); pg.mouse.wheel(0, -300 if s0 > 300 else 300); time.sleep(0.8)          # towards free room (the last panel is at the page end)
+            assert zoom(pid) == z0, pid                                                     # a plain wheel does not zoom ...
+            assert pg.evaluate("window.scrollY") != s0, pid                                   # ... it scrolls the page
+            x, y = over(pid)
+            for key in ("Control", "Meta"):
+                z1, s1 = zoom(pid), pg.evaluate("window.scrollY")
+                pg.keyboard.down(key); pg.mouse.move(x, y); pg.mouse.wheel(0, -300); pg.keyboard.up(key); time.sleep(0.8)
+                assert zoom(pid) > z1, (pid, key)                                            # Ctrl or Cmd + wheel zooms in
+                assert pg.evaluate("window.scrollY") == s1, (pid, key)                        # and the page stays put
+        assert not errors, errors
