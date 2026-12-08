@@ -53,6 +53,7 @@ class Hub:
         self._cache: dict = {}          # bounded derived data, keyed by scan token
         self.jobs: dict = {}
         self.procs: dict = {}           # (workspace root, recon id) -> worker Popen; (root, id, 'pyramid') for pyramid builders
+        self._xc_tried: dict = {}       # (workspace root, recon id) -> the version of the volume whose x copy was last started
         self._levels: dict = {}         # (root, id) -> (pyramid.json mtime, meta, {level: memmap})
         self.warnings: list = []
         self._agent_calls: dict = {}    # token -> (tool, edits?, started): the agent's tool calls that are running now (the page shows them; no hub lock is taken to read them)
@@ -726,6 +727,7 @@ class Hub:
         """The pyramid description; starts a builder process if the levels are missing and nobody is building them."""
         meta = self._pyramid_meta(ws, rid)
         if meta.get("state") == "done":
+            self.ensure_x_cache(ws, rid)
             return meta
         with self.lock:
             p = self.procs.get((ws, rid, "pyramid"))
@@ -737,6 +739,28 @@ class Hub:
                                                                     stdout=open(os.path.join(recons.recon_dir(ws, rid), "worker.log"), "a"), stderr=subprocess.STDOUT, start_new_session=True)
                 meta = {**meta, "state": "building"}
         return meta
+
+    def ensure_x_cache(self, ws, rid):
+        """The node's x-ordered copy of a big Volume (pyramid.build_x_cache), or None while there is none: then a builder is started in the background. It is missing on a new
+        pod, after /tmp was cleared, or when the Volume was rewritten. One builder at a time (each reads a whole Volume); a version of a Volume is tried once per viewer process."""
+        rdir = recons.recon_dir(ws, rid)
+        ready = pyramid.x_cache_ready(rdir)
+        if ready:
+            return ready
+        try:
+            if np.prod(recons.open_volume(ws, rid).shape) < pyramid.X_CACHE_MIN_VOXELS or recons.read_status(ws, rid).get("state") in ("running", "queued"):
+                return None
+            version = pyramid.x_cache_source(rdir)
+        except (OSError, ValueError, AttributeError):
+            return None
+        with self.lock:
+            busy = any(len(k) == 3 and k[2] == "xcache" and p.poll() is None for k, p in self.procs.items())
+            if not busy and self._xc_tried.get((ws, rid)) != version:
+                self._xc_tried[(ws, rid)] = version
+                with open(os.path.join(rdir, "worker.log"), "a") as log:
+                    self.procs[(ws, rid, "xcache")] = subprocess.Popen([sys.executable, "-m", "tomohub.worker", "xcache", rdir, str(pyramid.X_CACHE_MIN_VOXELS)],
+                                                                       stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        return None
 
     def volume_meta(self, rid=None, against=None, display="a") -> dict:
         scan = self.need_scan()
@@ -841,10 +865,13 @@ class Hub:
         if "qlo" not in meta or level not in levels:
             raise TomoHubError("level_not_ready", f"level {level} of {rid} is not built yet", "level", "the viewer shows coarser levels meanwhile")
         try:
-            xc = meta.get("x_cache")
-            if axis == "x" and level == 0 and xc and os.path.exists(xc):                  # the local transposed copy: contiguous reads
+            xc = self.ensure_x_cache(ws, rid) if axis == "x" and level == 0 else None
+            if xc:                                                                        # the local transposed copy: contiguous reads
+                key = ("xc", xc, os.stat(xc).st_mtime_ns)                                 # a rebuilt copy is mapped afresh
                 with self.lock:
-                    arr = self._levels.setdefault(("xc", xc), np.load(xc, mmap_mode="r"))
+                    arr = self._levels.get(key)
+                    if arr is None:
+                        arr = self._levels[key] = np.load(xc, mmap_mode="r")
                 return pyramid.tile_u16_xcache(arr, int(index), tx, ty, meta["qlo"], meta["qhi"])
             return pyramid.tile_u16(levels[level], axis, int(index) >> level, tx, ty, meta["qlo"], meta["qhi"])
         except IndexError:

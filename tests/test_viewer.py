@@ -1,4 +1,5 @@
 """Slice viewer: the pyramid, the 16-bit tiles, the endpoints, and the browser component."""
+import glob
 import json
 import os
 import time
@@ -342,3 +343,51 @@ def test_a_plain_wheel_over_a_slice_plane_scrolls_the_page_and_ctrl_cmd_or_pinch
                 assert views()["z"][0] > before and pg.evaluate("window.scrollY") == s1, (key, delta, before, views())
     finally:
         stop(proc)
+
+
+def test_an_x_copy_of_a_volume_that_has_changed_is_not_used_and_killed_builds_are_cleared(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOMOHUB_CACHE_DIR", str(tmp_path / "cache"))
+    fake_recon(str(tmp_path / "ws"), shape=(12, 30, 40))
+    rd = recons.recon_dir(str(tmp_path / "ws"), "r1")
+    path = pyramid.build_x_cache(rd, min_voxels=1)
+    assert pyramid.x_cache_ready(rd) == path
+    np.save(os.path.join(rd, "volume.npy"), np.ones((12, 30, 40), np.float32))                 # rewritten (a resumed reconstruction, a re-made workspace)
+    assert pyramid.x_cache_ready(rd) is None
+    left = path + ".999999999.tmp"
+    open(left, "w").write("half a volume")
+    assert pyramid.build_x_cache(rd, min_voxels=1) == path and not os.path.exists(left)
+    assert np.load(path).mean() == 1.0 and pyramid.x_cache_ready(rd) == path
+    # a local disk too full for it: no copy, no half-written file
+    os.remove(path)
+    monkeypatch.setattr(pyramid.shutil, "disk_usage", lambda d: type("U", (), {"free": 1000})())
+    assert pyramid.build_x_cache(rd, min_voxels=1) is None and not os.path.exists(path) and not glob.glob(path + "*.tmp")
+
+
+def test_a_node_without_the_x_copy_builds_it_when_the_volume_is_used(tmp_path, monkeypatch):
+    spec, info = make_tiff_scan(str(tmp_path / "scan"), n_proj=20)
+    h = Hub(workspace_root=str(tmp_path / "ws"), scene_path=str(tmp_path / "scene.json"), read_roots=[str(tmp_path)])
+    h.open_scan("demo", spec=spec); h.apply({"sources": {"scan": {"workspace": "demo"}}})
+    ws = h.scan.workspace.root
+    vol = fake_recon(ws)
+    rd = recons.recon_dir(ws, "r1")
+    m = pyramid.build(rd)                                                                      # a finished volume with its levels, as another pod left it
+    monkeypatch.setenv("TOMOHUB_CACHE_DIR", str(tmp_path / "new_pod"))
+    monkeypatch.setattr(pyramid, "X_CACHE_MIN_VOXELS", 1)
+    before = open(os.path.join(rd, "pyramid", "pyramid.json")).read()
+    assert pyramid.x_cache_ready(rd) is None
+    x = vol.shape[2] - 3
+    want = pyramid.tile_u16(vol, "x", x, 0, 0, m["qlo"], m["qhi"])
+    assert np.array_equal(h.tile("r1", "x", x, 0, 0, 0), want)                                  # served from the volume meanwhile, and the copy is started
+    h.procs[(ws, "r1", "xcache")].wait(60)
+    assert pyramid.x_cache_ready(rd)
+    assert np.array_equal(h.tile("r1", "x", x, 0, 0, 0), want)                                  # now from the copy, the same numbers
+    assert open(os.path.join(rd, "pyramid", "pyramid.json")).read() == before                  # nothing about this node's disk is written next to the volume
+    # opening the volume is enough to start it too, and a version that gave no copy is not started again and again
+    os.remove(pyramid.x_cache_ready(rd))
+    first = h.procs[(ws, "r1", "xcache")]
+    h.volume_meta("r1")
+    assert h.procs[(ws, "r1", "xcache")] is first
+    os.utime(os.path.join(rd, "volume.npy"), ns=(1, 1))
+    h.volume_meta("r1")
+    assert h.procs[(ws, "r1", "xcache")] is not first
+    h.procs[(ws, "r1", "xcache")].wait(60)

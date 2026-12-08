@@ -108,5 +108,18 @@ def run_pyramid(rdir: str) -> int:
         return 1
 
 
+def run_xcache(rdir: str, min_voxels: int) -> int:
+    """Only the local x-ordered copy of a finished Volume (a node that does not have it yet)."""
+    from . import pyramid
+    try:
+        pyramid.build_x_cache(rdir, min_voxels)
+        return 0
+    except Exception:
+        traceback.print_exc()
+        return 1
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "xcache":
+        sys.exit(run_xcache(sys.argv[2], int(sys.argv[3])))
     sys.exit(run_pyramid(sys.argv[2]) if sys.argv[1] == "pyramid" else run(sys.argv[1]))

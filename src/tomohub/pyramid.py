@@ -6,9 +6,12 @@ which exist and holds the 16-bit quantisation range the tiles are sent in (the b
 Built by a worker process (`python -m tomohub.worker pyramid <dir>`, or at the end of a reconstruction job), streaming along z so memory stays small."""
 from __future__ import annotations
 
+import glob
 import hashlib
 import os
+import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -135,8 +138,11 @@ def tile_u16(level_array: np.ndarray, axis: str, index: int, tx: int, ty: int, q
 
 # ---------------------------------------------------------------- the per-axis local cache (M0 finding)
 # In a C-order volume a z plane is contiguous, a y plane is rows of contiguous runs, but an x plane touches one 4-byte voxel per page: a cold x tile
-# reads about 260 MB. For a big level 0 a transposed copy (x, z, y) is kept on LOCAL disk (disposable: it is rebuilt when missing), so an x tile is contiguous too.
+# reads about 260 MB. For a big level 0 a transposed copy (x, z, y) is kept on LOCAL disk, so an x tile is contiguous too. It is disposable: a new node (or a
+# cleared /tmp) has none, and the viewer rebuilds it when the Volume is used. `<copy>.json` records the size and time of the volume it was made from, so a copy
+# of a Volume that has since been rewritten is never served. Nothing about it is written next to the Volume: other machines have their own disks.
 X_CACHE_MIN_VOXELS = 2 ** 27
+X_CACHE_KEEP_FREE = 2 * 2 ** 30          # bytes of local disk the copy must leave free
 
 
 def x_cache_path(rdir: str) -> str:
@@ -144,27 +150,54 @@ def x_cache_path(rdir: str) -> str:
     return os.path.join(base, hashlib.sha1(os.path.abspath(rdir).encode()).hexdigest()[:12], "L0_x.npy")
 
 
+def x_cache_source(rdir: str) -> dict:
+    st = os.stat(os.path.join(rdir, "volume.npy"))
+    return {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+
+
+def x_cache_ready(rdir: str):
+    """The path of the local copy if it exists AND belongs to the volume as it is now, else None."""
+    path = x_cache_path(rdir)
+    try:
+        return path if os.path.exists(path) and read_json(path + ".json") == x_cache_source(rdir) else None
+    except OSError:
+        return None
+
+
 def build_x_cache(rdir: str, min_voxels: int = X_CACHE_MIN_VOXELS, rows: int = 8):
-    """Transposed copy of level 0, (x, z, y), on local disk; records it in pyramid.json. None for a volume small enough not to need it."""
+    """Transposed copy of level 0, (x, z, y), on local disk. None for a volume small enough not to need it, or when the local disk is too full (said on stdout)."""
     vol = np.load(os.path.join(rdir, "volume.npy"), mmap_mode="r")
     z, y, x = vol.shape
     if z * y * x < min_voxels:
         return None
+    if x_cache_ready(rdir):
+        return x_cache_path(rdir)
     path = x_cache_path(rdir)
-    if os.path.exists(path):
-        return path
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    dst = np.lib.format.open_memmap(tmp, mode="w+", dtype=np.float32, shape=(x, z, y))
-    for z0 in range(0, z, rows):
-        z1 = min(z0 + rows, z)
-        dst[:, z0:z1, :] = np.asarray(vol[z0:z1], np.float32).transpose(2, 0, 1)
-    dst.flush(); del dst
-    os.replace(tmp, path)
-    meta_path = os.path.join(pyramid_dir(rdir), "pyramid.json")
-    meta = read_json(meta_path, {})
-    meta["x_cache"] = path
-    write_json(meta_path, meta)
+    for left in glob.glob(path + ".*.tmp"):                  # a builder that was killed leaves a file as big as the volume
+        pid = left[len(path) + 1:-4]
+        if pid.isdigit() and not os.path.exists(f"/proc/{pid}"):
+            os.remove(left)
+    need, free = z * y * x * 4 + 4096, shutil.disk_usage(os.path.dirname(path)).free
+    if free < need + X_CACHE_KEEP_FREE:
+        print(f"no local x copy: it needs {need / 1e9:.1f} GB and {os.path.dirname(path)} has {free / 1e9:.1f} GB free (set TOMOHUB_CACHE_DIR to a bigger local disk)")
+        return None
+    source = x_cache_source(rdir)                            # as it was when the reading began
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        dst = np.lib.format.open_memmap(tmp, mode="w+", dtype=np.float32, shape=(x, z, y))
+        with ThreadPoolExecutor(rows) as readers:            # shared storage gives several times more to several readers than to one
+            for z0 in range(0, z, rows):
+                block = np.stack(list(readers.map(lambda i: np.array(vol[i], np.float32), range(z0, min(z0 + rows, z)))))
+                dst[:, z0:z0 + len(block), :] = block.transpose(2, 0, 1)
+        dst.flush(); del dst
+        if os.path.exists(path + ".json"):                   # never an old description beside new data
+            os.remove(path + ".json")
+        os.replace(tmp, path)
+        write_json(path + ".json", source)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
     return path
 
 
