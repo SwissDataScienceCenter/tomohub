@@ -155,14 +155,24 @@ def Views(doc=""):  # noqa: N802
 
 
 def Camera(doc=""):  # noqa: N802
-    """The view of a 3D panel: null = the default, or {"azimuth": degrees about the vertical (z) axis, "elevation": degrees above the xy plane (-89..89), "zoom": 1 fits the box}."""
+    """The view of a 3D panel: null = the default, or {"azimuth": degrees about the vertical (z) axis, "elevation": degrees above the xy plane (-89..89), "zoom": 1 fits the box,
+    "pan": [x, y, z] the point at the middle of the picture, as an offset from the box centre in half box diagonals (absent = the centre)}."""
     def check(v):
         if v is None:
             return None
-        if not isinstance(v, dict) or set(v) - {"azimuth", "elevation", "zoom"}:
-            _fail("camera is an object with keys azimuth, elevation, zoom")
+        if not isinstance(v, dict) or set(v) - {"azimuth", "elevation", "zoom", "pan"}:
+            _fail("camera is an object with keys azimuth, elevation, zoom, pan")
         out = {}
         for k, x in v.items():
+            if k == "pan":
+                if x is None:
+                    continue
+                if not isinstance(x, (list, tuple)) or len(x) != 3 or not all(isinstance(c, (int, float)) and not isinstance(c, bool) and c == c for c in x):
+                    _fail(f"camera.pan: {x!r} is not three numbers [x, y, z]")
+                pan = [min(max(float(c), -3.0), 3.0) for c in x]
+                if any(pan):
+                    out["pan"] = pan
+                continue
             if not isinstance(x, (int, float)) or isinstance(x, bool):
                 _fail(f"camera.{k}: {x!r} is not a number")
             out[k] = float(x)
@@ -286,7 +296,7 @@ PANEL_SPECS: dict[str, dict[str, Spec]] = {
         "display": Choice(["a", "curtain"], doc="a = the Volume; curtain = the Volume left of a draggable vertical divider (`split`) and `against` right of it, with one camera and one colour range"),
         "against": Str(None, "curtain: the second Reconstruction or Fourier volume, on the same Grid"),
         "split": Num(0.5, 0.0, 1.0, "curtain: where the divider is, as a fraction of the picture's width (drag it in the page)"),
-        "camera": Camera("azimuth, elevation (degrees) and zoom of the view; drag in the page to turn it"),
+        "camera": Camera("azimuth, elevation (degrees), zoom and pan of the view; in the page drag to turn it, Cmd/Ctrl + drag to move it sideways"),
         "background": Choice(["dark", "light"], doc="background colour"),
         "max_side": Num(None, 32, 1024, "largest side of the planes that are drawn, in voxels (a pyramid level at most this big); null = 512 in the browser, 256 on a machine without a GPU for the server's own pictures, 512 with one"),
     },
@@ -301,7 +311,7 @@ PANEL_SPECS: dict[str, dict[str, Spec]] = {
         "display": Choice(["a", "curtain"], doc="a = the Volume; curtain = the Volume left of a draggable vertical divider (`split`) and `against` right of it, with one camera and one colour range"),
         "against": Str(None, "curtain: the second Reconstruction or Fourier volume, on the same Grid"),
         "split": Num(0.5, 0.0, 1.0, "curtain: where the divider is, as a fraction of the picture's width (drag it in the page)"),
-        "camera": Camera("azimuth, elevation (degrees) and zoom of the view; drag in the page to turn it"),
+        "camera": Camera("azimuth, elevation (degrees), zoom and pan of the view; in the page drag to turn it, Cmd/Ctrl + drag to move it sideways"),
         "background": Choice(["dark", "light"], doc="background colour"),
         "max_side": Num(None, 32, 1024, "largest side of the volume that is drawn, in voxels (a pyramid level at most this big); null = 256 in the browser; the server's own pictures (snapshots) use 256 without a GPU and 512 with one"),
     },

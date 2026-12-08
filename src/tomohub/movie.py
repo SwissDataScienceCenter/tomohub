@@ -91,7 +91,7 @@ def plan(sweep: dict, panels: dict, scan_n: int, vol_shapes: dict) -> list[dict]
     kind = sweep.get("kind")
     if kind not in SWEEPS:
         raise TomoHubError("bad_sweep", f"unknown sweep kind {kind!r}", "sweep.kind", f"use one of {SWEEPS}")
-    extra = set(sweep) - {"kind", "from", "to", "step", "axis", "azimuth", "elevation", "frames", "zoom"}
+    extra = set(sweep) - {"kind", "from", "to", "step", "axis", "azimuth", "elevation", "frames", "zoom", "pan"}
     if extra:
         raise TomoHubError("unknown_parameter", f"unknown sweep keys {sorted(extra)}", "sweep", "see run_job's docstring for the keys of each sweep kind")
     if kind == "projections":
@@ -132,7 +132,7 @@ def plan(sweep: dict, panels: dict, scan_n: int, vol_shapes: dict) -> list[dict]
     frames = []
     for k in range(n):
         az = a0 + (a1 - a0) * k / n                                # the last frame is not the first again: the movie loops
-        cam = {"azimuth": ((az + 180.0) % 360.0) - 180.0, "elevation": float(sweep.get("elevation", 25)), "zoom": float(sweep.get("zoom", 1.0))}
+        cam = {"azimuth": ((az + 180.0) % 360.0) - 180.0, "elevation": float(sweep.get("elevation", 25)), "zoom": float(sweep.get("zoom", 1.0)), "pan": sweep.get("pan")}      # a turntable is centred unless the sweep says otherwise (null removes a panel's pan)
         frames.append({"panels": {t: {"params": {"camera": cam}} for t in targets}})
     return frames
 

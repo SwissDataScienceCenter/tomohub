@@ -53,11 +53,14 @@ def numpy_to_vtk_image(a: np.ndarray, spacing: float, dtype=None):
 
 
 def camera_pose(ren, bounds, cam: dict, size):
-    """z up; azimuth turns about z (0 = looking along +y from -y... measured from the -y side), elevation above the xy plane; zoom 1 fits the box."""
+    """z up; azimuth turns about z (0 = looking along +y from -y... measured from the -y side), elevation above the xy plane; zoom 1 fits the box; pan moves the point looked at
+    (and the eye with it) away from the box centre, in half box diagonals."""
     v = vtk()
     cx, cy, cz = [(bounds[2 * i] + bounds[2 * i + 1]) / 2 for i in range(3)]
     r = 0.5 * math.sqrt(sum((bounds[2 * i + 1] - bounds[2 * i]) ** 2 for i in range(3))) or 1.0
     az, el, zoom = math.radians(cam.get("azimuth", 35.0)), math.radians(cam.get("elevation", 25.0)), float(cam.get("zoom", 1.0))
+    px, py, pz = cam.get("pan") or (0.0, 0.0, 0.0)
+    cx, cy, cz = cx + px * r, cy + py * r, cz + pz * r
     c = ren.GetActiveCamera()
     c.SetViewUp(0, 0, 1)
     c.SetFocalPoint(cx, cy, cz)

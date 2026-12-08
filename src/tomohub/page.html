@@ -52,6 +52,13 @@ const $ = id => document.getElementById(id);
 // zoomFactor(ev) is null for a plain wheel (do nothing), else the factor. A pinch comes as many small steps, so each counts for more than a wheel notch.
 const zoomFactor = ev => { if (!(ev.metaKey || ev.ctrlKey)) return null; ev.preventDefault();
   const d = ev.deltaY * (ev.deltaMode === 1 ? 33 : 1), pinch = ev.ctrlKey && !ev.metaKey && Math.abs(d) < 40; return Math.exp(-d * (pinch ? 0.01 : 0.0015)); };
+const PAN_HINT = '⌘ (Ctrl) + drag to move it sideways';
+function panBy(cam, dx, dy, w, h) {                               // camera.pan after the pointer moved (dx, dy) screen pixels on a w x h picture: what is under the pointer follows it
+  const az = (cam.azimuth ?? 35) * Math.PI / 180, el = (cam.elevation ?? 25) * Math.PI / 180, right = [Math.cos(az), Math.sin(az), 0], up = [-Math.sin(el) * Math.sin(az), Math.sin(el) * Math.cos(az), Math.cos(el)];
+  const k = 2 * Math.tan(Math.PI / 12) * 0.62 / (Math.sin(Math.PI / 12) * Math.max(cam.zoom ?? 1, 1e-3)) * (w >= h ? 1 : h / w) / (h || 1);      // half box diagonals per pixel (the distance of glCamera)
+  return (cam.pan || [0, 0, 0]).map((p, i) => Math.round(Math.max(-3, Math.min(3, p + k * (up[i] * dy - right[i] * dx))) * 1e4) / 1e4);
+}
+const camSaved = c => ({azimuth: Math.round(c.azimuth * 10) / 10, elevation: Math.round(c.elevation * 10) / 10, zoom: Math.round(c.zoom * 1000) / 1000, pan: c.pan || null});      // null removes the key (merge patch)
 const ZOOM_HINT = '⌘ (Ctrl) + scroll or pinch to zoom · a plain scroll moves the page';
 const MODES = ['counts','corrected','attenuation'], FLATS = ['mean','leading','trailing'];
 for (const [id, v] of [['mode', MODES], ['flat', FLATS]]) for (const m of v) $(id).add(new Option(m, m));
@@ -132,7 +139,7 @@ function build() {
       (p.type !== 'frame_stats' && p.type !== 'plot' && p.type !== 'centre' && p.type !== 'spectrum' && p.type !== 'slice_error' && p.type !== 'movie' ? `<select data-cm=${pid}>${cms}</select>` : '') + `</div>` + (p.type === 'slice' ? `<div class=sl><input type=range min=0 max=0 value=0 data-sl=${pid} title="slice"></div>` : '') +
       ((p.type === 'projection' || p.type === 'viewer') ? `<canvas class=cbar data-cbar=${pid} style="display:none"></canvas>` : '') +
       (p.type === 'viewer' ? `<div class=vmsg id="vm${pid}"></div><div class=vw id="vw${pid}"><div class=vcol>${vplane(pid, 'z')}</div><div class=vcol>${vplane(pid, 'y')}${vplane(pid, 'x')}</div></div>` :
-       p.type === 'projection' ? `<div class=wrap><canvas id="c${pid}"></canvas><div class=mark id="cm${pid}"></div></div><div id="i${pid}" style="font-size:12px"></div>` : (p.type === 'movie' ? `<div class=wrap><video data-vid=${pid} controls playsinline muted style="width:100%;display:none;background:#000"></video><img class=p data-gif=${pid} style="display:none"><div id="mi${pid}" style="font-size:12px;color:#888;padding:6px"></div></div>` : GL_OK && (p.type === 'ortho' || p.type === 'volume3d') ? `<div class=wrap><canvas data-gl=${pid} title="drag to turn · ${ZOOM_HINT}" style="width:100%;aspect-ratio:4/3;display:block;background:#1c1c1e"></canvas><span class="cl l" data-cl="${pid}:a"></span><span class="cl r" data-cl="${pid}:b"></span><div id="gi${pid}" style="font-size:11px;color:#888;padding:2px 4px"></div></div>` : `<div class=wrap><img class=p id="m${pid}" alt="${p.type}" ${p.type === 'ortho' || p.type === 'volume3d' ? `data-cam=${pid} title="drag to turn · ${ZOOM_HINT}" style="cursor:grab;touch-action:none"` : `data-click=${pid}`}><div class=mark id="k${pid}"></div></div>`));
+       p.type === 'projection' ? `<div class=wrap><canvas id="c${pid}"></canvas><div class=mark id="cm${pid}"></div></div><div id="i${pid}" style="font-size:12px"></div>` : (p.type === 'movie' ? `<div class=wrap><video data-vid=${pid} controls playsinline muted style="width:100%;display:none;background:#000"></video><img class=p data-gif=${pid} style="display:none"><div id="mi${pid}" style="font-size:12px;color:#888;padding:6px"></div></div>` : GL_OK && (p.type === 'ortho' || p.type === 'volume3d') ? `<div class=wrap><canvas data-gl=${pid} title="drag to turn · ${PAN_HINT} · double-click resets · ${ZOOM_HINT}" style="width:100%;aspect-ratio:4/3;display:block;background:#1c1c1e"></canvas><span class="cl l" data-cl="${pid}:a"></span><span class="cl r" data-cl="${pid}:b"></span><div id="gi${pid}" style="font-size:11px;color:#888;padding:2px 4px"></div></div>` : `<div class=wrap><img class=p id="m${pid}" alt="${p.type}" ${p.type === 'ortho' || p.type === 'volume3d' ? `data-cam=${pid} title="drag to turn · ${PAN_HINT} · ${ZOOM_HINT}" style="cursor:grab;touch-action:none"` : `data-click=${pid}`}><div class=mark id="k${pid}"></div></div>`));
     g.appendChild(d);
   }
   for (const e of g.querySelectorAll('[data-rm]')) e.onclick = () => relayout(items => items.filter(x => x.pid !== e.dataset.rm), 'remove panel', {[e.dataset.rm]: null});
@@ -358,14 +365,16 @@ function camAttach(pid, im) {
     if (inflight) return; inflight = true;
     try { while (pending) { const c = pending; pending = null; const card = $('card' + pid); if (!card) return;
       const w = Math.max(320, Math.round(card.clientWidth - 12)) >> 1, h = Math.round(Math.max(240, card.clientWidth * 0.75)) >> 1;
-      const r = await fetch(`panel/${pid}.png?w=${w}&h=${h}&line=0&cam=${c.azimuth},${c.elevation},${c.zoom}`);
+      const r = await fetch(`panel/${pid}.png?w=${w}&h=${h}&line=0&cam=${c.azimuth},${c.elevation},${c.zoom}${c.pan ? ',' + c.pan.join(',') : ''}`);
       if (r.ok) { const blob = await r.blob(), old = im.src; im.src = URL.createObjectURL(blob); if (old.startsWith('blob:')) URL.revokeObjectURL(old); if (pic[pid]) pic[pid].key = null; } } }
     finally { inflight = false; }
   };
-  const save = c => patch({panels: {[pid]: {params: {camera: {azimuth: Math.round(c.azimuth * 10) / 10, elevation: Math.round(c.elevation * 10) / 10, zoom: Math.round(c.zoom * 1000) / 1000}}}}}, 'camera');
+  const save = c => patch({panels: {[pid]: {params: {camera: camSaved(c)}}}}, 'camera');
+  im.oncontextmenu = ev => { if (ev.ctrlKey) ev.preventDefault(); };                  // Ctrl + drag on a Mac must not open the menu
   im.draggable = false; im.ondragstart = ev => ev.preventDefault();                  // a dragged <img> would start the browser's own image drag and cancel the pointer events
-  im.onpointerdown = ev => { im.setPointerCapture(ev.pointerId); drag = {x: ev.clientX, y: ev.clientY, c: cur()}; im.style.cursor = 'grabbing'; };
-  im.onpointermove = ev => { if (!drag) return; const c = {...drag.c, azimuth: drag.c.azimuth - (ev.clientX - drag.x) * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + (ev.clientY - drag.y) * 0.5))};
+  im.onpointerdown = ev => { im.setPointerCapture(ev.pointerId); drag = {x: ev.clientX, y: ev.clientY, c: cur(), pan: ev.metaKey || ev.ctrlKey}; im.style.cursor = drag.pan ? 'move' : 'grabbing'; };
+  im.onpointermove = ev => { if (!drag) return; const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    const c = drag.pan ? {...drag.c, pan: panBy(drag.c, dx, dy, im.clientWidth, im.clientHeight)} : {...drag.c, azimuth: drag.c.azimuth - dx * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + dy * 0.5))};
     drag.now = c; pending = c; preview(); };
   im.onpointerup = im.onpointercancel = () => { im.style.cursor = 'grab'; if (drag && drag.now) save(drag.now); drag = null; };
   im.onwheel = ev => { const f = zoomFactor(ev); if (f === null) return; const c = cur(), z = Math.max(0.1, Math.min(20, c.zoom * f)); const n = {...c, zoom: z};
@@ -672,8 +681,9 @@ const m4 = {
 };
 function glCamera(g, cam, bounds, asp) {                              // z up; azimuth about z (0 = looking along +y from the -y side), elevation above the xy plane; zoom 1 fits the box (as render3d.py)
   const c = [bounds[0] / 2, bounds[1] / 2, bounds[2] / 2], r = 0.5 * Math.hypot(...bounds), az = (cam.azimuth ?? 35) * Math.PI / 180, el = (cam.elevation ?? 25) * Math.PI / 180, zoom = cam.zoom ?? 1;
+  const pan = cam.pan || [0, 0, 0]; for (let i = 0; i < 3; i++) c[i] += pan[i] * r;          // the point looked at: the box centre unless moved
   const d = r / Math.sin(Math.PI / 12) / Math.max(zoom, 1e-3) * (asp >= 1 ? 0.62 : 0.62 / asp), eye = [c[0] + d * Math.cos(el) * Math.sin(az), c[1] - d * Math.cos(el) * Math.cos(az), c[2] + d * Math.sin(el)];
-  const view = m4.look(eye, c, [0, 0, 1]), proj = m4.persp(Math.PI / 6, asp, d * 0.05, d * 3 + r), vp = m4.mul(proj, view);
+  const view = m4.look(eye, c, [0, 0, 1]), proj = m4.persp(Math.PI / 6, asp, d * 0.05, d * 3 + r * (1 + Math.hypot(...pan))), vp = m4.mul(proj, view);
   return {eye, vp, inv: m4.inv(vp)};
 }
 const GL_VS = `#version 300 es
@@ -865,13 +875,16 @@ function glBox(st, cam, [W, H, D], light) {
   glLines(st, cam.vp, e.flatMap(([i, j]) => [...c[i], ...c[j]]), light ? [0.3, 0.3, 0.3, 1] : [0.7, 0.7, 0.7, 1]);
 }
 function glInteract(pid, st) {                                    // dragging turns the camera locally (no request); the camera is saved in the Scene when the drag ends
-  const cv = st.cv; let drag = null; const save = () => patch({panels: {[pid]: {params: {camera: {azimuth: Math.round(st.cam.azimuth * 10) / 10, elevation: Math.round(st.cam.elevation * 10) / 10, zoom: Math.round(st.cam.zoom * 1000) / 1000}}}}}, 'camera');
+  const cv = st.cv; let drag = null; const save = () => patch({panels: {[pid]: {params: {camera: camSaved(st.cam)}}}}, 'camera');
+  cv.oncontextmenu = ev => { if (ev.ctrlKey) ev.preventDefault(); };                           // Ctrl + drag on a Mac must not open the menu
   cv.style.touchAction = 'none'; cv.style.cursor = 'grab';
   const near = ev => { if (!st.curtain) return false; const r = cv.getBoundingClientRect(); return Math.abs(ev.clientX - r.left - st.split * r.width) < 9; };
   const endSplit = () => { if (!st.splitDrag) return; st.splitDrag = false; const split = Math.round(st.split * 1000) / 1000; S.scene.panels[pid].params.split = split; glSchedule(pid); patch({panels: {[pid]: {params: {split}}}}, 'curtain'); };
-  cv.onpointerdown = ev => { cv.setPointerCapture(ev.pointerId); if (near(ev)) { st.splitDrag = true; return; } drag = {x: ev.clientX, y: ev.clientY, c: {...st.cam}}; st.drag = true; cv.style.cursor = 'grabbing'; };
+  cv.onpointerdown = ev => { cv.setPointerCapture(ev.pointerId); const pan = ev.metaKey || ev.ctrlKey; if (!pan && near(ev)) { st.splitDrag = true; return; }      // with the key: always move sideways, even on the divider
+    drag = {x: ev.clientX, y: ev.clientY, c: {...st.cam}, pan}; st.drag = true; cv.style.cursor = pan ? 'move' : 'grabbing'; };
   cv.onpointermove = ev => { if (st.splitDrag) { const r = cv.getBoundingClientRect(); st.split = Math.min(Math.max((ev.clientX - r.left) / r.width, 0), 1); glSchedule(pid); return; }
-    if (!drag) { cv.style.cursor = near(ev) ? 'ew-resize' : 'grab'; return; } st.cam = {...drag.c, azimuth: drag.c.azimuth - (ev.clientX - drag.x) * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + (ev.clientY - drag.y) * 0.5))}; drag.moved = true; glSchedule(pid); glFollow(pid); };
+    if (!drag) { cv.style.cursor = ev.metaKey || ev.ctrlKey ? 'move' : near(ev) ? 'ew-resize' : 'grab'; return; } const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    st.cam = drag.pan ? {...drag.c, pan: panBy(drag.c, dx, dy, cv.clientWidth, cv.clientHeight)} : {...drag.c, azimuth: drag.c.azimuth - dx * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + dy * 0.5))}; drag.moved = true; glSchedule(pid); glFollow(pid); };
   cv.onpointerup = cv.onpointercancel = () => { endSplit(); cv.style.cursor = 'grab'; if (drag && drag.moved) save(); drag = null; st.drag = false; glSchedule(pid); };
   cv.onwheel = ev => { const f = zoomFactor(ev); if (f === null) return; st.cam = {...st.cam, zoom: Math.max(0.1, Math.min(20, st.cam.zoom * f))}; glSchedule(pid); glFollow(pid); clearTimeout(st.saveT); st.saveT = setTimeout(save, 350); };
   cv.onlostpointercapture = () => { endSplit(); if (drag) { if (drag.moved) save(); drag = null; } st.drag = false; cv.style.cursor = 'grab'; glSchedule(pid); };

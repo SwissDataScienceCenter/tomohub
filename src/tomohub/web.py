@@ -96,9 +96,9 @@ def make_app(hub) -> web.Application:
         q = r.query
         try:
             override = {"index": int(q["index"])} if "index" in q else None            # a slider being dragged: this picture only, no Scene change
-            if "cam" in q:                                                            # a 3D view being turned: azimuth,elevation,zoom for this picture only
-                az, el, zm = (float(x) for x in q["cam"].split(","))
-                override = {"camera": {"azimuth": az, "elevation": max(-89.0, min(89.0, el)), "zoom": zm}}
+            if "cam" in q:                                                            # a 3D view being turned or moved: azimuth,elevation,zoom[,pan x,y,z] for this picture only
+                az, el, zm, *pan = (float(x) for x in q["cam"].split(","))
+                override = {"camera": {"azimuth": az, "elevation": max(-89.0, min(89.0, el)), "zoom": zm, **({"pan": pan[:3]} if len(pan) >= 3 else {})}}
             pool = slow_pool if hub.panel(r.match_info["pid"])["type"] in SLOW_PANELS else png_pool
             rd, _ = await loop_run(pool, hub.snapshot, r.match_info["pid"], int(q.get("w", 480)), int(q.get("h", 360)), q.get("line", "1") != "0", override)
         except TomoHubError as e:
