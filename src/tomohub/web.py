@@ -146,7 +146,11 @@ def make_app(hub) -> web.Application:
     async def vol3d(r):
         q = r.query
         try:
-            a, k, rid = await loop_run(vol_pool, hub.volume_u8, q.get("recon") or None, int(q.get("maxside", 256)), float(q["lo"]) if "lo" in q else None, float(q["hi"]) if "hi" in q else None)
+            if "box" in q:                                      # finer detail: a block of one level
+                k = int(q["level"])
+                a, rid = await loop_run(vol_pool, hub.volume_block, q.get("recon") or None, k, [int(v) for v in q["box"].split(",")], float(q["lo"]), float(q["hi"]))
+            else:
+                a, k, rid = await loop_run(vol_pool, hub.volume_u8, q.get("recon") or None, int(q.get("maxside", 256)), float(q["lo"]) if "lo" in q else None, float(q["hi"]) if "hi" in q else None)
         except TomoHubError as e:
             return err(e)
         return web.Response(body=a.tobytes(), headers={"X-Shape": ",".join(map(str, a.shape)), "X-Level": str(k), "X-Recon": rid, "Cache-Control": "no-store", "Content-Type": "application/octet-stream"})

@@ -697,24 +697,27 @@ const GLV_FS = `#version 300 es
 precision highp float; precision highp sampler3D;
 in vec2 ndc; uniform mat4 invVP; uniform vec3 eye; uniform vec3 box; uniform sampler3D vol; uniform sampler2D tf; uniform int mode; uniform float dt; uniform float unit; uniform float opacity;
 uniform float levels[4]; uniform int nlev; uniform vec3 bg; uniform vec3 texel; uniform float sigma; out vec4 o;
+uniform vec3 vscale; uniform sampler3D det; uniform bool useDet; uniform vec3 dlo; uniform vec3 dsize; uniform float dtd; uniform float dh;      // a finer block inside the volume (voxels)
+bool inDet(vec3 p) { return useDet && all(greaterThanEqual(p, dlo)) && all(lessThanEqual(p, min(dlo + dsize, box))); }
+float val(vec3 p) { return inDet(p) ? texture(det, (p - dlo) / dsize).r : texture(vol, p / box * vscale).r; }
 vec3 lutc(float t) { return texture(tf, vec2(clamp(t, 0.0, 1.0), 0.5)).rgb; }
 void main() {
   vec4 f = invVP * vec4(ndc, 1.0, 1.0); f /= f.w; vec3 d = normalize(f.xyz - eye);
   vec3 inv = 1.0 / d, t0 = (vec3(0.0) - eye) * inv, t1 = (box - eye) * inv, tmin = min(t0, t1), tmax = max(t0, t1);
   float tn = max(max(tmin.x, tmin.y), max(tmin.z, 0.0)), tf_ = min(min(tmax.x, tmax.y), tmax.z);
   if (tf_ <= tn) { o = vec4(bg, 1.0); return; }
-  vec4 acc = vec4(0.0); float prev = -1.0;
-  for (int i = 0; i < 700; i++) {
-    float t = tn + (float(i) + 0.5) * dt; if (t > tf_) break;
-    vec3 tc = (eye + d * t) / box; float v = texture(vol, tc).r;
+  vec4 acc = vec4(0.0); float prev = -1.0, at = tn;
+  for (int i = 0; i < 1600; i++) {
+    float h = inDet(eye + d * (at + 0.5 * dtd)) ? dtd : dt, t = at + 0.5 * h; if (t > tf_) break; at += h;
+    vec3 p = eye + d * t; float v = val(p);
     if (mode == 0) {
-      vec4 s = texture(tf, vec2(v, 0.5)); float a = 1.0 - exp(-sigma * s.a * dt);
+      vec4 s = texture(tf, vec2(v, 0.5)); float a = 1.0 - exp(-sigma * s.a * h);
       acc.rgb += (1.0 - acc.a) * a * s.rgb; acc.a += (1.0 - acc.a) * a; if (acc.a > 0.98) break;
     } else {
       for (int k = 0; k < 4; k++) { if (k >= nlev) break; float L = levels[k];
         if (prev >= 0.0 && ((prev < L && v >= L) || (prev > L && v <= L))) {
-          vec3 g = vec3(texture(vol, tc + vec3(texel.x, 0.0, 0.0)).r - texture(vol, tc - vec3(texel.x, 0.0, 0.0)).r, texture(vol, tc + vec3(0.0, texel.y, 0.0)).r - texture(vol, tc - vec3(0.0, texel.y, 0.0)).r,
-                          texture(vol, tc + vec3(0.0, 0.0, texel.z)).r - texture(vol, tc - vec3(0.0, 0.0, texel.z)).r);
+          vec3 w = inDet(p) ? vec3(dh) : texel;                                          // one texel of what is sampled here, in voxels
+          vec3 g = vec3(val(p + vec3(w.x, 0.0, 0.0)) - val(p - vec3(w.x, 0.0, 0.0)), val(p + vec3(0.0, w.y, 0.0)) - val(p - vec3(0.0, w.y, 0.0)), val(p + vec3(0.0, 0.0, w.z)) - val(p - vec3(0.0, 0.0, w.z)));
           float sh = 0.3 + 0.7 * abs(dot(normalize(g / box + 1e-9), -d)); float a = opacity;
           acc.rgb += (1.0 - acc.a) * a * lutc(L) * sh; acc.a += (1.0 - acc.a) * a; } }
       prev = v; if (acc.a > 0.98) break;
@@ -731,12 +734,12 @@ function glState(pid) {
   let st = GL3[pid]; const cv = document.querySelector(`canvas[data-gl="${pid}"]`); if (!cv) return null;
   if (st && st.cv === cv) return st;
   const gl = cv.getContext('webgl2', {antialias: true, preserveDrawingBuffer: true}); if (!gl) return null;
-  st = GL3[pid] = {cv, gl, pr: {}, planes: {}, vol: null, cam: null, raf: 0, key: {}, seq: {}, tex: {}, drag: false, saveT: 0, det: {}, dseq: {}, detailKey: '', detailT: 0, dloading: 0, b: glSide(null), curtain: null, why: '', split: 0.5, splitDrag: false};
+  st = GL3[pid] = {cv, gl, pr: {}, planes: {}, vol: null, cam: null, raf: 0, key: {}, seq: {}, tex: {}, drag: false, saveT: 0, det: {}, dseq: {}, blk: null, detailKey: '', detailT: 0, dloading: 0, b: glSide(null), curtain: null, why: '', split: 0.5, splitDrag: false};
   st.pr.plane = glProgram(gl, GL_VS, GL_FS); st.pr.vol = glProgram(gl, GLV_VS, GLV_FS);
   st.buf = gl.createBuffer(); st.quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, st.quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   glInteract(pid, st); return st;
 }
-function glSide(rid) { return {rid, planes: {}, det: {}, dseq: {}, vol: false, vtex: null, key: {}, seq: {}}; }     // the data of one volume; the panel's state holds the first, `.b` the curtain's second
+function glSide(rid) { return {rid, planes: {}, det: {}, dseq: {}, blk: null, vol: false, vtex: null, key: {}, seq: {}}; }     // the data of one volume; the panel's state holds the first, `.b` the curtain's second
 function glParams(pid) {                                          // what to draw, from the panel and (Ortho) the linked viewer's live state
   const p = S.scene.panels[pid], prm = p.params, o = {type: p.type, prm, recon: prm.recon, display: prm.display, against: prm.against, range: prm.range, cmap: prm.colormap === 'viewer' ? 'gray' : prm.colormap, cursor: prm.cursor, visible: null};
   if (p.type === 'ortho' && prm.viewer && S.scene.panels[prm.viewer]) { const vp = S.scene.panels[prm.viewer], vs = VW[prm.viewer], vpp = vp.params;
@@ -755,8 +758,8 @@ async function glCompare(a, b) {                                  // may b be dr
 function glInfo(pid) {                                            // the line under the picture
   const st = GL3[pid], info = $('gi' + pid); if (!st || !info || !st.meta || st.level === undefined) return;
   const loading = (st.curtain && st.o.type === 'volume3d' && !st.b.vol ? `  ·  loading ${st.curtain}…` : '') + (st.dloading > 0 ? '  ·  loading detail…' : '');
-  const fine = st.o.type === 'ortho' ? Object.values(st.det).map(d => d.level) : [], detail = fine.length ? ` (level ${Math.min(...fine)} where zoomed)` : '';
-  info.textContent = `${st.meta.recon}${st.curtain ? ' | ' + st.curtain : ''}  level ${st.level}${detail}${st.o.type === 'volume3d' && st.vshape ? ` (${st.vshape.join(', ')})` : ''}  ·  drawn in the browser${loading}${st.why ? '  ·  ' + st.why : ''}`;
+  const fine = st.o.type === 'ortho' ? Object.values(st.det).map(d => d.level) : st.blk && st.blk.rid === st.vrid ? [st.blk.level] : [], detail = fine.length ? ` (level ${Math.min(...fine)} ${st.o.type === 'ortho' ? 'where zoomed' : 'around the middle'})` : '';
+  info.textContent = `${st.meta.recon}${st.curtain ? ' | ' + st.curtain : ''}  level ${st.level}${st.o.type === 'volume3d' && st.vshape ? ` (${st.vshape.join(', ')})` : ''}${detail}  ·  drawn in the browser${loading}${st.why ? '  ·  ' + st.why : ''}`;
 }
 function glSchedule(pid) { const st = GL3[pid]; if (st && !st.raf) st.raf = requestAnimationFrame(() => { st.raf = 0; glDraw(pid); }); }
 async function glPaint(pid) {                                     // state -> data requests (only when what is shown changed) -> redraw
@@ -765,7 +768,7 @@ async function glPaint(pid) {                                     // state -> da
   let curtain = null, why = '';
   if (o.display === 'curtain') { if (!o.against) why = 'curtain: choose the second volume'; else { const c = await glCompare(meta.recon, o.against); if (c.ok) curtain = o.against; else why = c.why; } }
   st.meta = meta; st.o = o; st.lut = await getLut(o.cmap); st.curtain = curtain; st.why = why; if (!st.splitDrag) st.split = p.params.split;
-  if (st.b.rid !== curtain) { for (const pl of [...Object.values(st.b.planes), ...Object.values(st.b.det)]) if (pl.tex) st.gl.deleteTexture(pl.tex); if (st.b.vtex) st.gl.deleteTexture(st.b.vtex); st.b = glSide(curtain); }   // never show the previous volume under the new name
+  if (st.b.rid !== curtain) { for (const pl of [...Object.values(st.b.planes), ...Object.values(st.b.det)]) if (pl.tex) st.gl.deleteTexture(pl.tex); if (st.b.vtex) st.gl.deleteTexture(st.b.vtex); if (st.b.blk) st.gl.deleteTexture(st.b.blk.tex); st.b = glSide(curtain); }   // never show the previous volume under the new name
   const rg = Array.isArray(o.range) ? o.range : (meta.range || [0, 1]); st.range = rg; if (o.type === 'volume3d') levSync(pid);
   if (!st.drag || !st.cam) st.cam = {azimuth: 35, elevation: 25, zoom: 1, ...(p.params.camera || {})};
   const sides = curtain ? [[st, meta.recon], [st.b, curtain]] : [[st, meta.recon]];
@@ -807,7 +810,7 @@ async function glFetchVolume(pid, rid, maxSide, rg, side) {
   if (!side.vtex) side.vtex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, side.vtex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, shape[2], shape[1], shape[0], 0, gl.RED, gl.UNSIGNED_BYTE, buf);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
-  side.vshape = shape; side.level = +r.headers.get('X-Level'); side.vol = true; glInfo(pid); glSchedule(pid);
+  side.vshape = shape; side.level = +r.headers.get('X-Level'); side.vol = true; side.data = buf; side.vrid = rid; side.vrg = `${rg[0]}|${rg[1]}`; glInfo(pid); glSchedule(pid);
 }
 function glTransfer(pid) {                                        // colour + opacity lookup of the volume rendering (256 x 1)
   const st = GL3[pid], gl = st.gl, prm = S.scene.panels[pid].params, rgba = new Uint8Array(256 * 4), thr = prm.threshold, op = prm.opacity;
@@ -828,7 +831,7 @@ function glDraw(pid) {
   const sh = st.meta.shape, bounds = [sh[2], sh[1], sh[0]], cam = glCamera(gl, st.cam, bounds, st.cv.width / st.cv.height);
   const labels = [['a', st.meta.recon], ['b', st.curtain]]; for (const [k, text] of labels) { const e = document.querySelector(`[data-cl="${pid}:${k}"]`); if (e) { e.style.display = st.curtain ? 'block' : 'none'; e.textContent = text || ''; } }
   if (o.type === 'volume3d') { if (!st.vol || !st.lut) return; glTransfer(pid); }
-  if (o.type === 'ortho') glDetail(pid, cam, bounds);
+  if (o.type === 'ortho') glDetail(pid, cam, bounds); else if (!st.drag && !st.splitDrag) glDetailBlock(pid, cam, bounds);
   if (!st.curtain) { glScene(pid, st, cam, bounds, light, bgc); return; }
   // curtain: the same view of both volumes, each clipped to its side of the divider
   const W = st.cv.width, H = st.cv.height, cut = Math.round(st.split * W), px = W / (st.cv.clientWidth || W); gl.enable(gl.SCISSOR_TEST);
@@ -844,8 +847,13 @@ function glScene(pid, side, cam, bounds, light, bgc) {            // one volume 
     const P = st.pr.vol, s = 2 ** side.level; gl.useProgram(P); gl.disable(gl.DEPTH_TEST);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, side.vtex); gl.uniform1i(gl.getUniformLocation(P, 'vol'), 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, st.ttex); gl.uniform1i(gl.getUniformLocation(P, 'tf'), 1);
     gl.uniformMatrix4fv(gl.getUniformLocation(P, 'invVP'), false, cam.inv); gl.uniform3fv(gl.getUniformLocation(P, 'eye'), cam.eye); gl.uniform3fv(gl.getUniformLocation(P, 'box'), bounds);
-    gl.uniform1i(gl.getUniformLocation(P, 'mode'), prm.mode === 'iso' ? 1 : 0); gl.uniform1f(gl.getUniformLocation(P, 'dt'), Math.max(s * 0.8, Math.hypot(...bounds) / 600)); gl.uniform1f(gl.getUniformLocation(P, 'unit'), Math.max(...bounds) / 50); gl.uniform1f(gl.getUniformLocation(P, 'sigma'), 130 * prm.opacity * prm.opacity / Math.max(...bounds));
-    gl.uniform1f(gl.getUniformLocation(P, 'opacity'), prm.opacity); gl.uniform3fv(gl.getUniformLocation(P, 'bg'), bgc); gl.uniform3f(gl.getUniformLocation(P, 'texel'), 1 / side.vshape[2], 1 / side.vshape[1], 1 / side.vshape[0]);
+    gl.uniform1i(gl.getUniformLocation(P, 'mode'), prm.mode === 'iso' ? 1 : 0); const dt = Math.max(s * 0.8, Math.hypot(...bounds) / 600); gl.uniform1f(gl.getUniformLocation(P, 'dt'), dt); gl.uniform1f(gl.getUniformLocation(P, 'unit'), Math.max(...bounds) / 50); gl.uniform1f(gl.getUniformLocation(P, 'sigma'), 130 * prm.opacity * prm.opacity / Math.max(...bounds));
+    gl.uniform1f(gl.getUniformLocation(P, 'opacity'), prm.opacity); gl.uniform3fv(gl.getUniformLocation(P, 'bg'), bgc); gl.uniform3f(gl.getUniformLocation(P, 'texel'), s, s, s);
+    gl.uniform3f(gl.getUniformLocation(P, 'vscale'), bounds[0] / (side.vshape[2] * s), bounds[1] / (side.vshape[1] * s), bounds[2] / (side.vshape[0] * s));      // an odd side: the last coarse voxel reaches past the volume
+    const b = side.blk && side.blk.rid === side.vrid && side.blk.rg === side.vrg ? side.blk : null;
+    gl.uniform1i(gl.getUniformLocation(P, 'det'), 2); gl.uniform1i(gl.getUniformLocation(P, 'useDet'), b ? 1 : 0);
+    gl.uniform1f(gl.getUniformLocation(P, 'dtd'), b && !st.drag && !st.splitDrag ? Math.min(dt, 2 ** b.level * 0.8) : dt);      // while turning: the finer data with the coarse step
+    if (b) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_3D, b.tex); gl.uniform3fv(gl.getUniformLocation(P, 'dlo'), b.lo); gl.uniform3fv(gl.getUniformLocation(P, 'dsize'), b.size); gl.uniform1f(gl.getUniformLocation(P, 'dh'), 2 ** b.level); gl.activeTexture(gl.TEXTURE0); }
     const rg = st.range, lv = (prm.levels && prm.levels.length ? prm.levels : [rg[0] + 0.5 * (rg[1] - rg[0])]).slice(0, 4).map(x => (x - rg[0]) / (rg[1] - rg[0])); while (lv.length < 4) lv.push(2);
     gl.uniform1fv(gl.getUniformLocation(P, 'levels'), lv); gl.uniform1i(gl.getUniformLocation(P, 'nlev'), Math.min(4, (prm.levels && prm.levels.length) || 1));
     gl.bindBuffer(gl.ARRAY_BUFFER, st.quad); const a = gl.getAttribLocation(P, 'p'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -868,10 +876,11 @@ const DETAIL_TILES = 6;
 // A side slice of a big volume can take seconds to read the first time: only a few detail tiles are asked for at once (over all panels), so the server keeps threads free for
 // everything else, and a tile nobody wants any more is not asked for at all.
 const DETAIL_PARALLEL = 3, detailQueue = []; let detailBusy = 0;
-function detailTile(url, stale) { return new Promise(done => { detailQueue.push({url, stale, done}); detailPump(); }); }
+function detailRequest(url, stale, read) { return new Promise(done => { detailQueue.push({url, stale, read, done}); detailPump(); }); }
+const detailTile = (url, stale) => detailRequest(url, stale, async r => ({w: +r.headers.get('X-W'), h: +r.headers.get('X-H'), data: new Uint16Array(await r.arrayBuffer())}));
 function detailPump() {
   while (detailBusy < DETAIL_PARALLEL && detailQueue.length) { const job = detailQueue.shift(); if (job.stale()) { job.done(null); continue; } detailBusy++;
-    fetch(job.url).then(async r => r.ok ? {w: +r.headers.get('X-W'), h: +r.headers.get('X-H'), data: new Uint16Array(await r.arrayBuffer())} : null).catch(() => null).then(tile => { detailBusy--; job.done(tile); detailPump(); }); }
+    fetch(job.url).then(r => r.ok ? job.read(r) : null).catch(() => null).then(got => { detailBusy--; job.done(got); detailPump(); }); }
 }
 function glVisible(vp, corners) {                                 // [x, y, z, u, v] corners of a plane clipped to the view: the (u, v) bounding box of what is on screen, or null
   let poly = corners.map(([x, y, z, u, v]) => [0, 1, 2, 3].map(r => vp[r] * x + vp[4 + r] * y + vp[8 + r] * z + vp[12 + r]).concat(u, v));
@@ -918,6 +927,59 @@ async function glFetchDetail(pid, side, ax, want) {
   side.det[ax] = {key: want.key, rid: want.rid, idx: want.idx, level: want.level, u16, w, h, qlo: want.qlo, qhi: want.qhi, tex: old && old.tex, rk: null,
                   rect: [a[0] / want.ext[0], a[1] / want.ext[1], b[0] / want.ext[0], b[1] / want.ext[1]], max: [(b[0] - a[0]) / span[0], (b[1] - a[1]) / span[1]]};
   glPlaneTextures(pid); glInfo(pid); glSchedule(pid);
+}
+// ---- Volume panel: finer detail where it is zoomed. A block of about 256^3 voxels of a finer pyramid level, placed on what is seen in the middle of the view, is rendered inside
+// the coarse volume (both sides of a curtain get the same block). Zoomed out far enough that the coarse volume is as fine as the screen, there is none.
+const BLOCK_SIDE = 256, BLOCK_LONGEST = 512, BLOCK_SNAP = 16;
+function glLookingAt(pid, cam, bounds) {                          // the point (voxels, x y z) seen in the middle of the view: where the line of sight meets the surface or the dense material
+  const st = GL3[pid], prm = S.scene.panels[pid].params, rg = st.range, dir = cam.target.map((t, i) => t - cam.eye[i]), len = Math.hypot(...dir), d = dir.map(v => v / len);
+  let tn = 0, tf = Infinity; for (let i = 0; i < 3; i++) { const a = -cam.eye[i] / d[i], b = (bounds[i] - cam.eye[i]) / d[i]; tn = Math.max(tn, Math.min(a, b)); tf = Math.min(tf, Math.max(a, b)); }
+  const s = 2 ** st.level, [nz, ny, nx] = st.vshape, n = [nx, ny, nz], at = t => cam.eye.map((e, i) => e + t * d[i]), iso = prm.mode === 'iso';
+  const level = iso ? ((prm.levels && prm.levels.length ? prm.levels[0] : rg[0] + 0.5 * (rg[1] - rg[0])) - rg[0]) / (rg[1] - rg[0]) : 0, sigma = 130 * prm.opacity * prm.opacity / Math.max(...bounds);
+  let seen = 0, depth = 0, prev = -1;
+  for (let t = tn + s / 2; t < tf; t += s) {
+    const [i, j, k] = at(t).map((c, a) => Math.max(0, Math.min(n[a] - 1, Math.floor(c / s)))), v = st.data[(k * ny + j) * nx + i] / 255;
+    if (iso) { if (prev >= 0 && prev !== v && (prev - level) * (v - level) <= 0) return at(t); prev = v; continue; }
+    const a = v <= prm.threshold ? 0 : Math.pow((v - prm.threshold) / Math.max(1 - prm.threshold, 1e-6), 1.5), add = (1 - seen) * (1 - Math.exp(-sigma * a * s));
+    seen += add; depth += add * t; if (seen > 0.5) break;
+  }
+  return seen > 0.02 ? at(depth / seen) : cam.target.map((c, i) => Math.max(0, Math.min(bounds[i], c)));
+}
+function glWantBlock(pid, cam, bounds) {                          // {level, o, n: origin and size in that level's voxels (x y z)} or null
+  const st = GL3[pid]; if (!st.vol || !st.data) return null;
+  const mid = glLookingAt(pid, cam, bounds), away = Math.hypot(...mid.map((c, i) => c - cam.eye[i]));           // what is seen may be much nearer than the centre of the volume
+  const high = (st.cv.clientHeight || 1) * (window.devicePixelRatio || 1), perPixel = 2 * Math.max(away, 1) * Math.tan(Math.PI / 12) / high;   // voxels per screen pixel there
+  const level = Math.max(0, Math.floor(Math.log2(perPixel)), Math.ceil(Math.log2(0.5 * high * perPixel / BLOCK_SIDE)));                   // as fine as the screen, and at least half its height wide
+  const py = st.meta.pyramid || {}; if (level >= st.level || !(py.done_levels || [0]).includes(level)) return null;
+  const s = 2 ** level, size = bounds.map(v => Math.ceil(v / s)), n = [0, 0, 0]; let budget = BLOCK_SIDE ** 3;
+  [0, 1, 2].sort((a, b) => size[a] - size[b]).forEach((a, k) => { n[a] = Math.min(size[a], BLOCK_LONGEST, Math.floor(Math.pow(budget, 1 / (3 - k)) + 1e-6)); budget /= n[a]; });     // a thin axis leaves more for the others
+  const o = mid.map((c, a) => Math.max(0, Math.min(size[a] - n[a], Math.round((c / s - n[a] / 2) / BLOCK_SNAP) * BLOCK_SNAP)));
+  return {level, o, n};
+}
+function glDetailBlock(pid, cam, bounds) {
+  const st = GL3[pid], w = glWantBlock(pid, cam, bounds), old = st.blk;
+  const near = w && old && old.level === w.level && old.o.every((v, a) => Math.abs(v - w.o[a]) <= w.n[a] / 8);       // a small move: the block at hand still covers it
+  const where = w ? (near ? old.at : `${w.level}|${w.o}|${w.n}`) : '-', sides = st.curtain ? [st, st.b] : [st];
+  const key = sides.map(s => s.vol ? `${s.vrid}|${s.vrg}|${where}` : '-').join(';'); if (key === st.detailKey) return;
+  st.detailKey = key; clearTimeout(st.detailT);
+  const block = w && near ? {level: old.level, o: old.o, n: old.n, at: old.at} : w && {...w, at: where};
+  st.detailT = setTimeout(() => { for (const side of sides) if (side.vol) glFetchBlock(pid, side, block); }, GL_SETTLE_MS);
+}
+async function glFetchBlock(pid, side, block) {
+  const st = GL3[pid]; if (!st) return; const mine = side.dseq.blk = (side.dseq.blk || 0) + 1, stale = () => mine !== side.dseq.blk || (side !== st && side !== st.b), old = side.blk;
+  if (!block) { if (old) { st.gl.deleteTexture(old.tex); side.blk = null; glInfo(pid); glSchedule(pid); } return; }
+  const rid = side.vrid, rg = side.vrg, key = `${rid}|${rg}|${block.at}`; if (old && old.key === key) return;
+  const {o, n, level} = block, [lo, hi] = rg.split('|'), box = [o[2], o[2] + n[2], o[1], o[1] + n[1], o[0], o[0] + n[0]];
+  st.dloading++; glInfo(pid);
+  const data = await detailRequest(`vol3d?recon=${rid}&level=${level}&box=${box}&lo=${lo}&hi=${hi}`, stale, async r => new Uint8Array(await r.arrayBuffer()));
+  st.dloading--; glInfo(pid); if (stale()) return;
+  if (!data || data.length !== n[0] * n[1] * n[2]) { st.detailKey = ''; return; }             // not there yet: ask again at the next redraw
+  const gl = st.gl, tex = old ? old.tex : gl.createTexture(); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_3D, tex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, n[0], n[1], n[2], 0, gl.RED, gl.UNSIGNED_BYTE, data);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+  gl.activeTexture(gl.TEXTURE0);
+  const s = 2 ** level; side.blk = {key, rid, rg, level, o, n, at: block.at, tex, lo: o.map(v => v * s), size: n.map(v => v * s)};
+  glInfo(pid); glSchedule(pid);
 }
 function glTris(st, vp, data, tex, det) {
   const gl = st.gl, P = st.pr.plane; gl.useProgram(P); gl.bindBuffer(gl.ARRAY_BUFFER, st.buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);

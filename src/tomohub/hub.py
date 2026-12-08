@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -1280,6 +1281,36 @@ class Hub:
             lo, hi = meta.get("range") or (0.0, 1.0)
         a = np.asarray(np.load(path, mmap_mode="r"), np.float32)
         return np.rint(np.clip((a - lo) / max(hi - lo, 1e-30), 0, 1) * 255).astype(np.uint8), k, rid
+
+    BLOCK_MAX_VOXELS = 17_000_000                   # about 256^3: what one detail request of the browser's volume rendering may be
+
+    def volume_block(self, rid, level, box, lo, hi):
+        """A block of one pyramid level as 8 bits over [lo, hi], for finer detail where the browser's volume rendering is zoomed. `box` = [z0, z1, y0, y1, x0, x1] in that
+        level's voxels. Slices are read in parallel (shared storage). Returns (uint8 array (z, y, x), rid)."""
+        scan = self.need_scan()
+        ws = scan.workspace.root
+        rid, vol, meta = self._volume_for(scan, rid)
+        if vol is None:
+            raise TomoHubError("no_recon", "no finished Reconstruction yet", "recon", "run_job reconstruct first")
+        _, pm, levels = self._level_arrays(ws, rid)
+        if level not in levels:
+            raise TomoHubError("level_not_ready", f"level {level} of {rid} is not built yet", "level", "the coarse volume is shown meanwhile")
+        arr = levels[level]
+        if len(box) != 6:
+            raise TomoHubError("bad_box", f"box {box}", "box", "use z0,z1,y0,y1,x0,x1")
+        z0, z1, y0, y1, x0, x1 = (int(v) for v in box)
+        if not (0 <= z0 < z1 <= arr.shape[0] and 0 <= y0 < y1 <= arr.shape[1] and 0 <= x0 < x1 <= arr.shape[2]):
+            raise TomoHubError("bad_box", f"box {box} outside level {level} {tuple(arr.shape)}", "box", "use z0,z1,y0,y1,x0,x1 inside the level")
+        if (z1 - z0) * (y1 - y0) * (x1 - x0) > self.BLOCK_MAX_VOXELS:
+            raise TomoHubError("bad_box", f"box of {(z1 - z0) * (y1 - y0) * (x1 - x0)} voxels", "box", f"at most {self.BLOCK_MAX_VOXELS}")
+        out = np.empty((z1 - z0, y1 - y0, x1 - x0), np.uint8)
+        scale = 255.0 / max(hi - lo, 1e-30)
+
+        def read(i):
+            out[i - z0] = np.rint(np.clip((np.array(arr[i, y0:y1, x0:x1], np.float32) - lo) * scale, 0, 255)).astype(np.uint8)
+        with ThreadPoolExecutor(8) as readers:
+            list(readers.map(read, range(z0, z1)))
+        return out, rid
 
     def _render_3d(self, scan, prm, size, kind):
         ws = scan.workspace.root

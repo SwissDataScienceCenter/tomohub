@@ -145,7 +145,7 @@ _Avoid_: mipmap, thumbnails
 A 3D Panel showing the three Orthoslices as planes in space, with a window on each plane marking the part currently visible in the Slice viewer. Not meant to show every voxel at once. In the page each plane is a whole-plane picture of at most `max_side` voxels, and where the view is zoomed the part on screen is read again from a finer pyramid level once the view rests; snapshots and movies draw the `max_side` level only.
 
 **Volume panel**:
-A 3D Panel that renders a Volume as a volume rendering or as iso-contours.
+A 3D Panel that renders a Volume as a volume rendering or as iso-contours. In the page, where it is zoomed, a finer block of about 256^3 voxels placed on what is seen in the middle of the view is rendered inside the coarse volume; snapshots and movies draw the coarse volume only.
 
 **Fourier panel**:
 A Slice viewer, Ortho view or Volume panel showing the Fourier transform of a Volume. Its Cursor is in frequency coordinates.
