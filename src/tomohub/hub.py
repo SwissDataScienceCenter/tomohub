@@ -1286,7 +1286,16 @@ class Hub:
         else:
             req.update(mode=prm["mode"], opacity=prm["opacity"], threshold=prm["threshold"], levels=prm["levels"])
         try:
-            png, info = self.gl.request(req)
+            if prm["display"] == "curtain":                      # the same picture of both Volumes (one camera, one colour range), composed at the divider
+                self.volume_meta(rid, prm["against"], "curtain")          # raises no_against / no_recon / grid_mismatch with hints
+                kb, path_b, _ = self._level_for_3d(ws, prm["against"], max_side)
+                req["title"] = title = f"{rid} | {prm['against']}  level {k} {tuple(shape)}"
+                png, info = self.gl.request(req)
+                png_b, info_b = self.gl.request({**req, "volume": path_b, "scale": 2 ** kb})
+                png = render.curtain_png(png, png_b, prm["split"], (rid, prm["against"]))
+                info = {"seconds": round((info.get("seconds") or 0) + (info_b.get("seconds") or 0), 3)}
+            else:
+                png, info = self.gl.request(req)
         except TomoHubError as e:
             return render.message(size, f"{e.message}\n{e.hint}")
         r = render.Rendered(png, size)
@@ -1655,7 +1664,7 @@ class Hub:
             return {**m, "path": movie_mod.output_path(movie_mod.movie_dir(scan.workspace.root, m["id"])), "duration_seconds": round(m["frames"] / m["fps"], 1)}
         if p["type"] in ("ortho", "volume3d"):
             return {"renderer": self.gl.backend() or {"error": self.gl.error or "unavailable"}, "last_render_seconds": self.gl.last_seconds,
-                    "max_side_default": self._gl_max_side(None) if self.gl.info else None, **{k: p["params"][k] for k in ("camera", "recon")}}
+                    "max_side_default": self._gl_max_side(None) if self.gl.info else None, **{k: p["params"][k] for k in ("camera", "recon", "display", "against", "split")}}
         if p["type"] == "slice_error":
             a, b, vp = self._slice_error_ids(scan, p["params"])
             pr = self._slice_profile(scan, a, b)

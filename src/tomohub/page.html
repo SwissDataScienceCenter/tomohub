@@ -22,7 +22,7 @@ input[data-idx]::-webkit-inner-spin-button,input[data-idx]::-webkit-outer-spin-b
 .vw{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start} .vcol{flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:8px}
 .vplane .vhead{display:flex;gap:6px;align-items:center;font-size:12px} .vplane .vhead input{flex:1;margin:0} .vplane canvas{touch-action:none;cursor:crosshair;image-rendering:auto}
 .vmsg{font-size:12px;color:#888;padding:4px 0} .lk{font-size:11px;color:#888} canvas.cbar{width:100%;height:34px;margin:2px 0 4px;image-rendering:auto;background:transparent} .t .d{font-weight:400;color:#777;margin-left:6px}
-.wrap{position:relative} .mark{position:absolute;pointer-events:none;display:none}
+.wrap{position:relative} .cl{position:absolute;top:6px;font-size:12px;color:#fff;background:#000;padding:0 4px;pointer-events:none;display:none} .cl.l{left:6px} .cl.r{right:6px} .mark{position:absolute;pointer-events:none;display:none}
 canvas,img.p{width:100%;display:block;background:#222;image-rendering:pixelated} img.p{cursor:crosshair;image-rendering:auto}
 .flag{color:var(--warn);font-weight:700} #msg{color:var(--warn);padding:0 16px;min-height:1em}
 #veil{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;background:rgba(128,128,140,.07);cursor:progress}
@@ -119,8 +119,8 @@ function build() {
          `<select data-against=${pid} title="second Reconstruction drawn dashed"></select>` : '') +
       (p.type === 'slice_error' ? `<select data-ab="${pid}:a" title="first Reconstruction (auto = the linked viewer's, else the second newest)"></select> − <select data-ab="${pid}:b" title="second Reconstruction"></select>` +
          `<select data-metric=${pid} title="what to plot per slice"><option value=rms>RMS</option><option value=relative>relative</option><option value=correlation>correlation</option></select><select data-pv=${pid} title="the Slice viewer whose z cursor this follows and sets"></select>` : '') +
-      (p.type === 'ortho' ? `<select data-pv=${pid} title="the Slice viewer whose Cursor, colour range and zoom this shows"></select> <label class=lk title="follow the global slice sliders in the header"><input type=checkbox data-gcur=${pid}> global</label> <span class=lk>view</span><select data-grp="${pid}:camera" title="camera link group: 3D panels in one group turn together"></select> <button data-camreset=${pid} title="default view">reset view</button>` : '') +
-      (p.type === 'volume3d' ? `<select data-rec=${pid} title="Reconstruction or Fourier volume"></select><select data-mode=${pid} title="volume rendering or iso-surface"><option value=volume>volume</option><option value=iso>iso-surface</option></select>` +
+      (p.type === 'ortho' ? `<select data-pv=${pid} title="the Slice viewer whose Cursor, colour range and zoom this shows"></select> <select data-rec=${pid} title="Reconstruction or Fourier volume (a linked Slice viewer decides it)"></select><select data-curt=${pid} title="one volume, or a curtain: it left of a draggable divider and a second one right of it"><option value=a>image</option><option value=curtain>curtain</option></select><select data-against=${pid} title="the volume right of the divider"></select> <label class=lk title="follow the global slice sliders in the header"><input type=checkbox data-gcur=${pid}> global</label> <span class=lk>view</span><select data-grp="${pid}:camera" title="camera link group: 3D panels in one group turn together"></select> <button data-camreset=${pid} title="default view">reset view</button>` : '') +
+      (p.type === 'volume3d' ? `<select data-rec=${pid} title="Reconstruction or Fourier volume"></select><select data-curt=${pid} title="one volume, or a curtain: it left of a draggable divider and a second one right of it"><option value=a>image</option><option value=curtain>curtain</option></select><select data-against=${pid} title="the volume right of the divider"></select><select data-mode=${pid} title="volume rendering or iso-surface"><option value=volume>volume</option><option value=iso>iso-surface</option></select>` +
          ` opacity <input type=range min=0 max=1 step=0.05 style="width:6em" data-op=${pid}> <span data-thrw=${pid}>threshold <input type=range min=0 max=0.95 step=0.05 style="width:6em" data-thr=${pid}></span><span data-levw=${pid} style="display:none" title="iso-surface level, as a fraction of the colour range">level <input type=range min=0 max=1 step=0.005 style="width:9em" data-lev=${pid}> <span class=lk data-levn=${pid}></span></span> <span class=lk>view</span><select data-grp="${pid}:camera" title="camera link group: 3D panels in one group turn together"></select> <button data-camreset=${pid} title="default view">reset view</button>` : '') +
       (p.type === 'movie' ? `<select data-mv=${pid} title="which movie"></select> <label class=lk><input type=checkbox data-loop=${pid}> loop</label> <button data-fs=${pid} title="play full screen">full screen</button> <a data-dl=${pid} style="font-size:12px" target=_blank rel=noopener title="open the file in a new tab">open</a> <a data-dd=${pid} style="font-size:12px" download title="save the file">download</a>` : '') +
       (p.type === 'spectrum' ? `<select data-show=${pid} title="what to plot"><option value=power>power spectrum</option><option value=correlation>ring correlation</option></select>` +
@@ -132,7 +132,7 @@ function build() {
       (p.type !== 'frame_stats' && p.type !== 'plot' && p.type !== 'centre' && p.type !== 'spectrum' && p.type !== 'slice_error' && p.type !== 'movie' ? `<select data-cm=${pid}>${cms}</select>` : '') + `</div>` + (p.type === 'slice' ? `<div class=sl><input type=range min=0 max=0 value=0 data-sl=${pid} title="slice"></div>` : '') +
       ((p.type === 'projection' || p.type === 'viewer') ? `<canvas class=cbar data-cbar=${pid} style="display:none"></canvas>` : '') +
       (p.type === 'viewer' ? `<div class=vmsg id="vm${pid}"></div><div class=vw id="vw${pid}"><div class=vcol>${vplane(pid, 'z')}</div><div class=vcol>${vplane(pid, 'y')}${vplane(pid, 'x')}</div></div>` :
-       p.type === 'projection' ? `<div class=wrap><canvas id="c${pid}"></canvas><div class=mark id="cm${pid}"></div></div><div id="i${pid}" style="font-size:12px"></div>` : (p.type === 'movie' ? `<div class=wrap><video data-vid=${pid} controls playsinline muted style="width:100%;display:none;background:#000"></video><img class=p data-gif=${pid} style="display:none"><div id="mi${pid}" style="font-size:12px;color:#888;padding:6px"></div></div>` : GL_OK && (p.type === 'ortho' || p.type === 'volume3d') ? `<div class=wrap><canvas data-gl=${pid} title="drag to turn · ${ZOOM_HINT}" style="width:100%;aspect-ratio:4/3;display:block;background:#1c1c1e"></canvas><div id="gi${pid}" style="font-size:11px;color:#888;padding:2px 4px"></div></div>` : `<div class=wrap><img class=p id="m${pid}" alt="${p.type}" ${p.type === 'ortho' || p.type === 'volume3d' ? `data-cam=${pid} title="drag to turn · ${ZOOM_HINT}" style="cursor:grab;touch-action:none"` : `data-click=${pid}`}><div class=mark id="k${pid}"></div></div>`));
+       p.type === 'projection' ? `<div class=wrap><canvas id="c${pid}"></canvas><div class=mark id="cm${pid}"></div></div><div id="i${pid}" style="font-size:12px"></div>` : (p.type === 'movie' ? `<div class=wrap><video data-vid=${pid} controls playsinline muted style="width:100%;display:none;background:#000"></video><img class=p data-gif=${pid} style="display:none"><div id="mi${pid}" style="font-size:12px;color:#888;padding:6px"></div></div>` : GL_OK && (p.type === 'ortho' || p.type === 'volume3d') ? `<div class=wrap><canvas data-gl=${pid} title="drag to turn · ${ZOOM_HINT}" style="width:100%;aspect-ratio:4/3;display:block;background:#1c1c1e"></canvas><span class="cl l" data-cl="${pid}:a"></span><span class="cl r" data-cl="${pid}:b"></span><div id="gi${pid}" style="font-size:11px;color:#888;padding:2px 4px"></div></div>` : `<div class=wrap><img class=p id="m${pid}" alt="${p.type}" ${p.type === 'ortho' || p.type === 'volume3d' ? `data-cam=${pid} title="drag to turn · ${ZOOM_HINT}" style="cursor:grab;touch-action:none"` : `data-click=${pid}`}><div class=mark id="k${pid}"></div></div>`));
     g.appendChild(d);
   }
   for (const e of g.querySelectorAll('[data-rm]')) e.onclick = () => relayout(items => items.filter(x => x.pid !== e.dataset.rm), 'remove panel', {[e.dataset.rm]: null});
@@ -164,6 +164,7 @@ function build() {
   for (const e of g.querySelectorAll('[data-fs]')) e.onclick = () => { const v = document.querySelector(`video[data-vid="${e.dataset.fs}"]`) || document.querySelector(`img[data-gif="${e.dataset.fs}"]`); if (v && v.requestFullscreen) v.requestFullscreen().catch(() => {}); };
   for (const e of g.querySelectorAll('[data-loop]')) e.onchange = () => patch({panels: {[e.dataset.loop]: {params: {loop: e.checked}}}}, 'loop');
   for (const e of g.querySelectorAll('[data-gcur]')) e.onchange = () => { const pid = e.dataset.gcur, t = S.scene.panels[pid].type; patch({panels: {[pid]: {link: {cursor: e.checked ? 'global' : (t === 'viewer' ? 'vol' : null)}}}}, 'global slice cursor'); };
+  for (const e of g.querySelectorAll('[data-curt]')) e.onchange = () => patch({panels: {[e.dataset.curt]: {params: {display: e.value}}}}, 'display');
   for (const e of g.querySelectorAll('[data-mode]')) e.onchange = () => patch({panels: {[e.dataset.mode]: {params: {mode: e.value}}}}, 'mode');
   for (const e of g.querySelectorAll('[data-op]')) e.onchange = () => patch({panels: {[e.dataset.op]: {params: {opacity: +e.value}}}}, 'opacity');
   for (const e of g.querySelectorAll('[data-lev]')) e.oninput = () => { const pid = e.dataset.lev, p = S.scene.panels[pid], rg = levRange(pid); if (!rg) return;      // the iso-surface level: moves while dragging (debounced), like the camera
@@ -230,9 +231,9 @@ function paintLayout() {                              // selects that show a pan
   for (const e of document.querySelectorAll('[data-h]')) setSel(e, 4, S.scene.panels[e.dataset.h].grid.h);
   setSel($('cols'), 6, cols);
   const allRecs = (S.reconstructions || []).filter(r => r.state === 'done'), recOnly = allRecs.filter(r => r.kind !== 'fourier');
-  const fillRec = (e, none) => { const pid0 = e.dataset.rec || e.dataset.against, only = pid0 && ['viewer', 'volume3d'].includes(S.scene.panels[pid0].type) ? allRecs : recOnly, ids = only.map(r => r.id), key = none + ids.join();
+  const fillRec = (e, none) => { const pid0 = e.dataset.rec || e.dataset.against, only = pid0 && ['viewer', 'volume3d', 'ortho'].includes(S.scene.panels[pid0].type) ? allRecs : recOnly, ids = only.map(r => r.id), key = none + ids.join();
     if (e.dataset.opts !== key) { e.innerHTML = `<option value="">${none}</option>` + only.map(r => `<option value="${r.id}">${r.kind === 'fourier' ? `${r.id}  Fourier of ${r.source}` : r.kind === 'imported' ? `${r.id}  imported ${String(r.source || '').split('/').pop()}` : `${r.id}  c=${r.centre ?? ''} ${r.filter ?? ''}`}</option>`).join(''); e.dataset.opts = key; } };
-  for (const e of document.querySelectorAll('[data-rec]')) if (document.activeElement !== e) { fillRec(e, 'newest'); e.value = S.scene.panels[e.dataset.rec].params.recon ?? ''; }
+  for (const e of document.querySelectorAll('[data-rec]')) if (document.activeElement !== e) { const p = S.scene.panels[e.dataset.rec]; fillRec(e, 'newest'); e.value = p.params.recon ?? ''; if (p.type === 'ortho') e.style.display = p.params.viewer ? 'none' : ''; }
   for (const e of document.querySelectorAll('[data-gcur]')) e.checked = ((S.scene.panels[e.dataset.gcur].link || {}).cursor === 'global');
   for (const e of document.querySelectorAll('[data-mode]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.mode].params.mode;
   for (const e of document.querySelectorAll('[data-op]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.op].params.opacity;
@@ -245,6 +246,7 @@ function paintLayout() {                              // selects that show a pan
   for (const e of document.querySelectorAll('[data-recs]')) if (document.activeElement !== e) e.value = (S.scene.panels[e.dataset.recs].params.recons || []).join(',');
   for (const e of document.querySelectorAll('[data-show]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.show].params.show;
   for (const e of document.querySelectorAll('[data-against]')) { const pp = S.scene.panels[e.dataset.against], p = pp.params; e.style.display = (pp.type === 'reproj' ? p.show !== 'image' : pp.type === 'spectrum' ? p.show === 'correlation' : p.display !== 'a') ? '' : 'none'; if (document.activeElement !== e) { fillRec(e, '(choose)'); e.value = p.against ?? ''; } }
+  for (const e of document.querySelectorAll('[data-curt]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.curt].params.display;
   for (const e of document.querySelectorAll('[data-disp]')) if (document.activeElement !== e) e.value = S.scene.panels[e.dataset.disp].params.display;
   for (const e of document.querySelectorAll('[data-sc]')) e.checked = S.scene.panels[e.dataset.sc].params.show_centre !== false;
   for (const e of document.querySelectorAll('[data-cb]')) e.checked = !!S.scene.panels[e.dataset.cb].params.colorbar;
@@ -268,8 +270,8 @@ function autoLabel(pid, p) {                          // what a panel shows, in 
       return `projection error · ${a || 'no re-projection yet'}` + ({views: ', per projection', rows: ', per row', columns: ', per column', image: `, projection ${prm.view ?? g.projection}`}[prm.show] || '') + (prm.against && prm.show !== 'image' ? ` vs ${prm.against}` : ''); }
     case 'slice_error': return `per-slice ${prm.metric} · ${prm.a && prm.b ? prm.a + ' − ' + prm.b : 'two reconstructions'}` + (prm.viewer ? ` · follows ${prm.viewer}` : '');
     case 'movie': return `movie ${prm.movie || '(newest)'}`;
-    case 'ortho': return `3D orthoslices · ${prm.viewer ? 'of ' + prm.viewer : rc(prm.recon || newest()) || 'no reconstruction yet'}`;
-    case 'volume3d': return `3D ${prm.mode === 'iso' ? 'iso-surface' : 'volume rendering'} · ${rc(prm.recon || newest()) || 'no reconstruction yet'}`;
+    case 'ortho': return `3D orthoslices · ${prm.viewer ? 'of ' + prm.viewer : rc(prm.recon || newest()) || 'no reconstruction yet'}` + (prm.display === 'curtain' ? `  |  ${prm.against ? rc(prm.against) : '?'}  (curtain)` : '');
+    case 'volume3d': return `3D ${prm.mode === 'iso' ? 'iso-surface' : 'volume rendering'} · ${rc(prm.recon || newest()) || 'no reconstruction yet'}` + (prm.display === 'curtain' ? `  |  ${prm.against ? rc(prm.against) : '?'}  (curtain)` : '');
     case 'spectrum': return (prm.show === 'correlation' ? 'ring correlation' : 'power spectrum') + ` · ${prm.recons ? prm.recons.join(', ') : 'all reconstructions'}` + (prm.show === 'correlation' ? ` vs ${prm.against || 'the first'}` : '');
     case 'viewer': { const a = prm.recon || newest(); return prm.display === 'diff' ? `${rc(a)} − ${prm.against || '?'}  (difference)` : (a ? rc(a) : 'no reconstruction yet'); }
     default: return p.type;
@@ -718,13 +720,14 @@ function glState(pid) {
   let st = GL3[pid]; const cv = document.querySelector(`canvas[data-gl="${pid}"]`); if (!cv) return null;
   if (st && st.cv === cv) return st;
   const gl = cv.getContext('webgl2', {antialias: true, preserveDrawingBuffer: true}); if (!gl) return null;
-  st = GL3[pid] = {cv, gl, pr: {}, planes: {}, vol: null, cam: null, raf: 0, key: {}, seq: {}, tex: {}, drag: false, saveT: 0};
+  st = GL3[pid] = {cv, gl, pr: {}, planes: {}, vol: null, cam: null, raf: 0, key: {}, seq: {}, tex: {}, drag: false, saveT: 0, b: glSide(null), curtain: null, why: '', split: 0.5, splitDrag: false};
   st.pr.plane = glProgram(gl, GL_VS, GL_FS); st.pr.vol = glProgram(gl, GLV_VS, GLV_FS);
   st.buf = gl.createBuffer(); st.quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, st.quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   glInteract(pid, st); return st;
 }
+function glSide(rid) { return {rid, planes: {}, vol: false, vtex: null, key: {}, seq: {}}; }     // the data of one volume; the panel's state holds the first, `.b` the curtain's second
 function glParams(pid) {                                          // what to draw, from the panel and (Ortho) the linked viewer's live state
-  const p = S.scene.panels[pid], prm = p.params, o = {type: p.type, prm, recon: prm.recon, range: prm.range, cmap: prm.colormap === 'viewer' ? 'gray' : prm.colormap, cursor: prm.cursor, visible: null};
+  const p = S.scene.panels[pid], prm = p.params, o = {type: p.type, prm, recon: prm.recon, display: prm.display, against: prm.against, range: prm.range, cmap: prm.colormap === 'viewer' ? 'gray' : prm.colormap, cursor: prm.cursor, visible: null};
   if (p.type === 'ortho' && prm.viewer && S.scene.panels[prm.viewer]) { const vp = S.scene.panels[prm.viewer], vs = VW[prm.viewer], vpp = vp.params;
     o.recon = vpp.recon; o.cmap = prm.colormap === 'viewer' ? vpp.colormap : prm.colormap; o.range = Array.isArray(vpp.range) ? vpp.range : null; o.cursor = vs && vs.meta && vs.cursor ? vs.cursor : vpp.cursor;
     o.visible = vs && vs.meta && vs.views && Object.keys(vs.views).length ? vvisible(vs) : vpp.visible; if (vs && vs.meta && Array.isArray(vs.range)) o.range = vs.range; if (vs && vs.cmap && prm.colormap === 'viewer') o.cmap = vs.cmap; }
@@ -734,36 +737,49 @@ async function glMeta(rec) {                                      // level-0 sha
   const key = rec || ''; glMeta.c ||= {}; if (glMeta.c[key] && Date.now() - glMeta.c[key].t < 4000) return glMeta.c[key].v;
   const r = await fetch(`vmeta?recon=${key}`), j = await r.json(); glMeta.c[key] = {t: Date.now(), v: r.ok ? j : null}; return r.ok ? j : null;
 }
+async function glCompare(a, b) {                                  // may b be drawn beside a? (both must be finished and on one Grid)
+  const key = a + '|' + b; glCompare.c ||= {}; if (glCompare.c[key] && Date.now() - glCompare.c[key].t < 4000) return glCompare.c[key].v;
+  const r = await fetch(`vmeta?recon=${a}&against=${b}&display=curtain`), j = await r.json().catch(() => ({})), v = {ok: r.ok, why: r.ok ? '' : `${j.message || 'cannot compare'} ${j.hint || ''}`}; glCompare.c[key] = {t: Date.now(), v}; return v;
+}
+function glInfo(pid) {                                            // the line under the picture
+  const st = GL3[pid], info = $('gi' + pid); if (!st || !info || !st.meta || st.level === undefined) return;
+  const loading = st.curtain && st.o.type === 'volume3d' && !st.b.vol ? `  ·  loading ${st.curtain}…` : '';
+  info.textContent = `${st.meta.recon}${st.curtain ? ' | ' + st.curtain : ''}  level ${st.level}${st.o.type === 'volume3d' && st.vshape ? ` (${st.vshape.join(', ')})` : ''}  ·  drawn in the browser${loading}${st.why ? '  ·  ' + st.why : ''}`;
+}
 function glSchedule(pid) { const st = GL3[pid]; if (st && !st.raf) st.raf = requestAnimationFrame(() => { st.raf = 0; glDraw(pid); }); }
 async function glPaint(pid) {                                     // state -> data requests (only when what is shown changed) -> redraw
   const st = glState(pid); if (!st || !S.scene.panels[pid]) return; const o = glParams(pid), p = S.scene.panels[pid], info = $('gi' + pid);
   const meta = await glMeta(o.recon); if (!meta || !meta.recon) { if (info) info.textContent = 'no finished Reconstruction yet'; return; }
-  st.meta = meta; st.o = o; st.lut = await getLut(o.cmap);
+  let curtain = null, why = '';
+  if (o.display === 'curtain') { if (!o.against) why = 'curtain: choose the second volume'; else { const c = await glCompare(meta.recon, o.against); if (c.ok) curtain = o.against; else why = c.why; } }
+  st.meta = meta; st.o = o; st.lut = await getLut(o.cmap); st.curtain = curtain; st.why = why; if (!st.splitDrag) st.split = p.params.split;
+  if (st.b.rid !== curtain) { for (const pl of Object.values(st.b.planes)) if (pl.tex) st.gl.deleteTexture(pl.tex); if (st.b.vtex) st.gl.deleteTexture(st.b.vtex); st.b = glSide(curtain); }   // never show the previous volume under the new name
   const rg = Array.isArray(o.range) ? o.range : (meta.range || [0, 1]); st.range = rg; if (o.type === 'volume3d') levSync(pid);
   if (!st.drag || !st.cam) st.cam = {azimuth: 35, elevation: 25, zoom: 1, ...(p.params.camera || {})};
+  const sides = curtain ? [[st, meta.recon], [st.b, curtain]] : [[st, meta.recon]];
   if (o.type === 'ortho') {
     const cur = o.cursor || meta.shape.map(s => s >> 1);
-    for (const [ax, i] of [['z', 0], ['y', 1], ['x', 2]]) { const key = `${meta.recon}|${ax}|${cur[i]}`;
-      if (st.key[ax] !== key) { st.key[ax] = key; clearTimeout(st['t' + ax]);                      // a moving slider only moves the plane's frame; the picture is fetched once the cursor has settled
-        st['t' + ax] = setTimeout(() => glFetchPlane(pid, ax, meta.recon, cur[i], key), st.planes[ax] ? GL_SETTLE_MS : 0); } }
+    for (const [side, rid] of sides) for (const [ax, i] of [['z', 0], ['y', 1], ['x', 2]]) { const key = `${rid}|${ax}|${cur[i]}`;
+      if (side.key[ax] !== key) { side.key[ax] = key; clearTimeout(side['t' + ax]);                      // a moving slider only moves the plane's frame; the picture is fetched once the cursor has settled
+        side['t' + ax] = setTimeout(() => glFetchPlane(pid, ax, rid, cur[i], side), side.planes[ax] ? GL_SETTLE_MS : 0); } }
     st.cur = cur; glPlaneTextures(pid);
   } else {
-    const key = `${meta.recon}|${p.params.max_side || 256}|${rg[0]}|${rg[1]}`;
-    if (st.key.vol !== key) { st.key.vol = key; glFetchVolume(pid, meta.recon, p.params.max_side || 256, rg, key); }
+    for (const [side, rid] of sides) { const key = `${rid}|${p.params.max_side || 256}|${rg[0]}|${rg[1]}`;      // both in the first volume's range: one colour scale
+      if (side.key.vol !== key) { side.key.vol = key; glFetchVolume(pid, rid, p.params.max_side || 256, rg, side); } }
   }
-  if (info && st.level !== undefined) info.textContent = `${meta.recon}  level ${st.level}  ·  drawn in the browser`;
+  glInfo(pid); if (info && why && st.level === undefined) info.textContent = why;
   glSchedule(pid);
 }
-async function glFetchPlane(pid, ax, rid, idx, key) {
-  const st = GL3[pid]; if (!st) return; const mine = st.seq[ax] = (st.seq[ax] || 0) + 1;
-  const r = await fetch(`oplane?recon=${rid}&axis=${ax}&index=${idx}&maxside=${(S.scene.panels[pid].params.max_side) || 512}`); if (!r.ok || mine !== st.seq[ax]) { if (!r.ok) { const j = await r.json().catch(() => ({})); const info = $('gi' + pid); if (info) info.textContent = j.message || 'plane failed'; } return; }
-  const buf = await r.arrayBuffer(); if (mine !== st.seq[ax]) return;
-  st.planes[ax] = {idx, u16: new Uint16Array(buf), w: +r.headers.get('X-W'), h: +r.headers.get('X-H'), qlo: +r.headers.get('X-Qlo'), qhi: +r.headers.get('X-Qhi'), level: +r.headers.get('X-Level'), rgb: null, rk: null};
-  st.level = st.planes[ax].level; glPlaneTextures(pid); glSchedule(pid);
+async function glFetchPlane(pid, ax, rid, idx, side) {
+  const st = GL3[pid]; if (!st) return; const mine = side.seq[ax] = (side.seq[ax] || 0) + 1, stale = () => mine !== side.seq[ax] || (side !== st && side !== st.b);
+  const r = await fetch(`oplane?recon=${rid}&axis=${ax}&index=${idx}&maxside=${(S.scene.panels[pid].params.max_side) || 512}`); if (!r.ok || stale()) { if (!r.ok) { const j = await r.json().catch(() => ({})); const info = $('gi' + pid); if (info) info.textContent = j.message || 'plane failed'; } return; }
+  const buf = await r.arrayBuffer(); if (stale()) return;
+  side.planes[ax] = {idx, u16: new Uint16Array(buf), w: +r.headers.get('X-W'), h: +r.headers.get('X-H'), qlo: +r.headers.get('X-Qlo'), qhi: +r.headers.get('X-Qhi'), level: +r.headers.get('X-Level'), tex: side.planes[ax] && side.planes[ax].tex, rk: null};
+  if (side === st) st.level = side.planes[ax].level; glPlaneTextures(pid); glInfo(pid); glSchedule(pid);
 }
 function glPlaneTextures(pid) {                                   // window + colormap the u16 planes into RGBA textures (cheap, so a range or colormap change needs no request)
   const st = GL3[pid], gl = st.gl, rg = st.range; if (!st.lut) return;
-  for (const ax of ['z', 'y', 'x']) { const pl = st.planes[ax]; if (!pl) continue; const rk = `${rg[0]}|${rg[1]}|${st.o.cmap}`; if (pl.rk === rk && pl.tex) continue;
+  for (const side of [st, st.b]) for (const ax of ['z', 'y', 'x']) { const pl = side.planes[ax]; if (!pl) continue; const rk = `${rg[0]}|${rg[1]}|${st.o.cmap}`; if (pl.rk === rk && pl.tex) continue;
     const n = pl.w * pl.h, rgba = new Uint8Array(n * 4), a = (pl.qhi - pl.qlo) / 65535 / (rg[1] - rg[0]) * 255, b = (pl.qlo - rg[0]) / (rg[1] - rg[0]) * 255, lut = st.lut;
     for (let i = 0, j = 0; i < n; i++, j += 4) { let x = pl.u16[i] * a + b; x = x < 0 ? 0 : x > 255 ? 255 : x | 0; x *= 3; rgba[j] = lut[x]; rgba[j + 1] = lut[x + 1]; rgba[j + 2] = lut[x + 2]; rgba[j + 3] = 255; }
     if (!pl.tex) pl.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, pl.tex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -771,15 +787,15 @@ function glPlaneTextures(pid) {                                   // window + co
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); pl.rk = rk; }
 }
-async function glFetchVolume(pid, rid, maxSide, rg, key) {
-  const st = GL3[pid]; if (!st) return; const mine = st.seq.vol = (st.seq.vol || 0) + 1, info = $('gi' + pid); if (info) info.textContent = 'loading the volume…';
+async function glFetchVolume(pid, rid, maxSide, rg, side) {
+  const st = GL3[pid]; if (!st) return; const mine = side.seq.vol = (side.seq.vol || 0) + 1, stale = () => mine !== side.seq.vol || (side !== st && side !== st.b), info = $('gi' + pid); if (info && side === st) info.textContent = 'loading the volume…';
   const r = await fetch(`vol3d?recon=${rid}&maxside=${maxSide}&lo=${rg[0]}&hi=${rg[1]}`);
-  if (!r.ok) { const j = await r.json().catch(() => ({})); if (info) info.textContent = `${j.message || 'volume failed'} ${j.hint || ''}`; return; } if (mine !== st.seq.vol) return;
-  const shape = r.headers.get('X-Shape').split(',').map(Number), buf = new Uint8Array(await r.arrayBuffer()); if (mine !== st.seq.vol) return; const gl = st.gl;
-  if (!st.vtex) st.vtex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, st.vtex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  if (!r.ok) { const j = await r.json().catch(() => ({})); if (info) info.textContent = `${j.message || 'volume failed'} ${j.hint || ''}`; return; } if (stale()) return;
+  const shape = r.headers.get('X-Shape').split(',').map(Number), buf = new Uint8Array(await r.arrayBuffer()); if (stale()) return; const gl = st.gl;
+  if (!side.vtex) side.vtex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, side.vtex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, shape[2], shape[1], shape[0], 0, gl.RED, gl.UNSIGNED_BYTE, buf);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
-  st.vshape = shape; st.level = +r.headers.get('X-Level'); st.vol = true; if (info) info.textContent = `${rid}  level ${st.level} (${shape.join(', ')})  ·  drawn in the browser`; glSchedule(pid);
+  side.vshape = shape; side.level = +r.headers.get('X-Level'); side.vol = true; glInfo(pid); glSchedule(pid);
 }
 function glTransfer(pid) {                                        // colour + opacity lookup of the volume rendering (256 x 1)
   const st = GL3[pid], gl = st.gl, prm = S.scene.panels[pid].params, rgba = new Uint8Array(256 * 4), thr = prm.threshold, op = prm.opacity;
@@ -796,14 +812,27 @@ function glResize(st, scale) {
 }
 function glDraw(pid) {
   const st = GL3[pid]; if (!st || !st.meta || !st.o) return; const gl = st.gl, prm = S.scene.panels[pid].params, o = st.o, light = prm.background === 'light', bgc = light ? [0.93, 0.93, 0.93] : [0.11, 0.11, 0.12];
-  glResize(st, o.type === 'volume3d' && st.drag ? 0.5 : 1); gl.viewport(0, 0, st.cv.width, st.cv.height); gl.clearColor(bgc[0], bgc[1], bgc[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  glResize(st, o.type === 'volume3d' && (st.drag || st.splitDrag) ? 0.5 : 1); gl.disable(gl.SCISSOR_TEST); gl.viewport(0, 0, st.cv.width, st.cv.height); gl.clearColor(bgc[0], bgc[1], bgc[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   const sh = st.meta.shape, bounds = [sh[2], sh[1], sh[0]], cam = glCamera(gl, st.cam, bounds, st.cv.width / st.cv.height);
+  const labels = [['a', st.meta.recon], ['b', st.curtain]]; for (const [k, text] of labels) { const e = document.querySelector(`[data-cl="${pid}:${k}"]`); if (e) { e.style.display = st.curtain ? 'block' : 'none'; e.textContent = text || ''; } }
+  if (o.type === 'volume3d') { if (!st.vol || !st.lut) return; glTransfer(pid); }
+  if (!st.curtain) { glScene(pid, st, cam, bounds, light, bgc); return; }
+  // curtain: the same view of both volumes, each clipped to its side of the divider
+  const W = st.cv.width, H = st.cv.height, cut = Math.round(st.split * W), px = W / (st.cv.clientWidth || W); gl.enable(gl.SCISSOR_TEST);
+  for (const [side, x0, w] of [[st, 0, cut], [st.b, cut, W - cut]]) { gl.scissor(x0, 0, w, H); glScene(pid, side, cam, bounds, light, bgc); }
+  const line = light ? 0.15 : 1; gl.clearColor(line, line, line, 1);
+  gl.scissor(Math.round(cut - px), 0, Math.max(1, Math.round(2 * px)), H); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.scissor(Math.round(cut - 4 * px), Math.round(H / 2 - 12 * px), Math.round(8 * px), Math.round(24 * px)); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST);
+}
+function glScene(pid, side, cam, bounds, light, bgc) {            // one volume as this panel draws it; `side` holds its planes or texture
+  const st = GL3[pid], gl = st.gl, prm = S.scene.panels[pid].params, o = st.o, sh = st.meta.shape;
   if (o.type === 'volume3d') {
-    if (!st.vol || !st.lut) return; glTransfer(pid); const P = st.pr.vol, s = 2 ** st.level; gl.useProgram(P); gl.disable(gl.DEPTH_TEST);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, st.vtex); gl.uniform1i(gl.getUniformLocation(P, 'vol'), 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, st.ttex); gl.uniform1i(gl.getUniformLocation(P, 'tf'), 1);
+    if (!side.vol) { gl.disable(gl.DEPTH_TEST); glBox(st, cam, bounds, light); return; }       // still loading: the box alone, not the other volume
+    const P = st.pr.vol, s = 2 ** side.level; gl.useProgram(P); gl.disable(gl.DEPTH_TEST);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, side.vtex); gl.uniform1i(gl.getUniformLocation(P, 'vol'), 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, st.ttex); gl.uniform1i(gl.getUniformLocation(P, 'tf'), 1);
     gl.uniformMatrix4fv(gl.getUniformLocation(P, 'invVP'), false, cam.inv); gl.uniform3fv(gl.getUniformLocation(P, 'eye'), cam.eye); gl.uniform3fv(gl.getUniformLocation(P, 'box'), bounds);
     gl.uniform1i(gl.getUniformLocation(P, 'mode'), prm.mode === 'iso' ? 1 : 0); gl.uniform1f(gl.getUniformLocation(P, 'dt'), Math.max(s * 0.8, Math.hypot(...bounds) / 600)); gl.uniform1f(gl.getUniformLocation(P, 'unit'), Math.max(...bounds) / 50); gl.uniform1f(gl.getUniformLocation(P, 'sigma'), 130 * prm.opacity * prm.opacity / Math.max(...bounds));
-    gl.uniform1f(gl.getUniformLocation(P, 'opacity'), prm.opacity); gl.uniform3fv(gl.getUniformLocation(P, 'bg'), bgc); gl.uniform3f(gl.getUniformLocation(P, 'texel'), 1 / st.vshape[2], 1 / st.vshape[1], 1 / st.vshape[0]);
+    gl.uniform1f(gl.getUniformLocation(P, 'opacity'), prm.opacity); gl.uniform3fv(gl.getUniformLocation(P, 'bg'), bgc); gl.uniform3f(gl.getUniformLocation(P, 'texel'), 1 / side.vshape[2], 1 / side.vshape[1], 1 / side.vshape[0]);
     const rg = st.range, lv = (prm.levels && prm.levels.length ? prm.levels : [rg[0] + 0.5 * (rg[1] - rg[0])]).slice(0, 4).map(x => (x - rg[0]) / (rg[1] - rg[0])); while (lv.length < 4) lv.push(2);
     gl.uniform1fv(gl.getUniformLocation(P, 'levels'), lv); gl.uniform1i(gl.getUniformLocation(P, 'nlev'), Math.min(4, (prm.levels && prm.levels.length) || 1));
     gl.bindBuffer(gl.ARRAY_BUFFER, st.quad); const a = gl.getAttribLocation(P, 'p'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -811,7 +840,7 @@ function glDraw(pid) {
   } else {
     gl.enable(gl.DEPTH_TEST); const cur = st.cur || sh.map(x => x >> 1), pos = {z: cur[0] + 0.5, y: cur[1] + 0.5, x: cur[2] + 0.5}, [W, H, D] = bounds;
     const quadAt = (z, y, x) => ({z: [[0, 0, z], [W, 0, z], [W, H, z], [0, H, z]], y: [[0, y, 0], [W, y, 0], [W, y, D], [0, y, D]], x: [[x, 0, 0], [x, H, 0], [x, H, D], [x, 0, D]]}), quad = quadAt(pos.z, pos.y, pos.x);
-    for (const ax of ['z', 'y', 'x']) { const pl = st.planes[ax]; if (!pl || !pl.tex) continue; const at = (pl.idx ?? cur[{z: 0, y: 1, x: 2}[ax]]) + 0.5, q = quadAt(at, at, at)[ax], uv = [[0, 0], [1, 0], [1, 1], [0, 1]], data = [];     // the picture sits where it was fetched, the frame below moves with the cursor
+    for (const ax of ['z', 'y', 'x']) { const pl = side.planes[ax]; if (!pl || !pl.tex) continue; const at = (pl.idx ?? cur[{z: 0, y: 1, x: 2}[ax]]) + 0.5, q = quadAt(at, at, at)[ax], uv = [[0, 0], [1, 0], [1, 1], [0, 1]], data = [];     // the picture sits where it was fetched, the frame below moves with the cursor
       for (const k of [0, 1, 2, 0, 2, 3]) data.push(...q[k], ...uv[k]); glTris(st, cam.vp, data, pl.tex); }
     glBox(st, cam, bounds, light);
     for (const [ax, c] of [['z', [0.9, 0.3, 0.3]], ['y', [0.3, 0.8, 0.3]], ['x', [0.35, 0.5, 1.0]]]) glLines(st, cam.vp, quad[ax].flatMap((v, i, a) => [...v, ...a[(i + 1) % 4]]), [...c, 1]);
@@ -838,11 +867,14 @@ function glBox(st, cam, [W, H, D], light) {
 function glInteract(pid, st) {                                    // dragging turns the camera locally (no request); the camera is saved in the Scene when the drag ends
   const cv = st.cv; let drag = null; const save = () => patch({panels: {[pid]: {params: {camera: {azimuth: Math.round(st.cam.azimuth * 10) / 10, elevation: Math.round(st.cam.elevation * 10) / 10, zoom: Math.round(st.cam.zoom * 1000) / 1000}}}}}, 'camera');
   cv.style.touchAction = 'none'; cv.style.cursor = 'grab';
-  cv.onpointerdown = ev => { cv.setPointerCapture(ev.pointerId); drag = {x: ev.clientX, y: ev.clientY, c: {...st.cam}}; st.drag = true; cv.style.cursor = 'grabbing'; };
-  cv.onpointermove = ev => { if (!drag) return; st.cam = {...drag.c, azimuth: drag.c.azimuth - (ev.clientX - drag.x) * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + (ev.clientY - drag.y) * 0.5))}; drag.moved = true; glSchedule(pid); glFollow(pid); };
-  cv.onpointerup = cv.onpointercancel = () => { cv.style.cursor = 'grab'; if (drag && drag.moved) save(); drag = null; st.drag = false; glSchedule(pid); };
+  const near = ev => { if (!st.curtain) return false; const r = cv.getBoundingClientRect(); return Math.abs(ev.clientX - r.left - st.split * r.width) < 9; };
+  const endSplit = () => { if (!st.splitDrag) return; st.splitDrag = false; const split = Math.round(st.split * 1000) / 1000; S.scene.panels[pid].params.split = split; glSchedule(pid); patch({panels: {[pid]: {params: {split}}}}, 'curtain'); };
+  cv.onpointerdown = ev => { cv.setPointerCapture(ev.pointerId); if (near(ev)) { st.splitDrag = true; return; } drag = {x: ev.clientX, y: ev.clientY, c: {...st.cam}}; st.drag = true; cv.style.cursor = 'grabbing'; };
+  cv.onpointermove = ev => { if (st.splitDrag) { const r = cv.getBoundingClientRect(); st.split = Math.min(Math.max((ev.clientX - r.left) / r.width, 0), 1); glSchedule(pid); return; }
+    if (!drag) { cv.style.cursor = near(ev) ? 'ew-resize' : 'grab'; return; } st.cam = {...drag.c, azimuth: drag.c.azimuth - (ev.clientX - drag.x) * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + (ev.clientY - drag.y) * 0.5))}; drag.moved = true; glSchedule(pid); glFollow(pid); };
+  cv.onpointerup = cv.onpointercancel = () => { endSplit(); cv.style.cursor = 'grab'; if (drag && drag.moved) save(); drag = null; st.drag = false; glSchedule(pid); };
   cv.onwheel = ev => { const f = zoomFactor(ev); if (f === null) return; st.cam = {...st.cam, zoom: Math.max(0.1, Math.min(20, st.cam.zoom * f))}; glSchedule(pid); glFollow(pid); clearTimeout(st.saveT); st.saveT = setTimeout(save, 350); };
-  cv.onlostpointercapture = () => { if (drag) { if (drag.moved) save(); drag = null; } st.drag = false; cv.style.cursor = 'grab'; glSchedule(pid); };
+  cv.onlostpointercapture = () => { endSplit(); if (drag) { if (drag.moved) save(); drag = null; } st.drag = false; cv.style.cursor = 'grab'; glSchedule(pid); };
   cv.ondblclick = () => glResetView(pid);
 }
 function glResetView(pid) {                                       // the default view at once in this panel and its camera group, then the Scene

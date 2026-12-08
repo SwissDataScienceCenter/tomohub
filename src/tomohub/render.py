@@ -334,6 +334,22 @@ def compose_pair(a: np.ndarray, b: np.ndarray, mode: str, split: float = 0.5, ce
     return out
 
 
+def curtain_png(a: bytes, b: bytes, split: float, labels: tuple) -> bytes:
+    """Two rendered pictures of the same size as one: `a` left of the divider (a fraction `split` of the width), `b` right of it, the divider drawn and both sides named."""
+    from PIL import Image, ImageDraw
+    ia, ib = (np.asarray(Image.open(io.BytesIO(x)).convert("RGB")) for x in (a, b))
+    im = Image.fromarray(compose_pair(ia, ib, "curtain", split))
+    d = ImageDraw.Draw(im)
+    c = int(round(split * im.width))
+    d.line([(c, 0), (c, im.height)], fill=(255, 255, 255), width=2)
+    for text, x in ((str(labels[0]), 6), (str(labels[1]), im.width - 6 - int(d.textlength(str(labels[1]))))):
+        d.rectangle([x - 3, 4, x + int(d.textlength(text)) + 3, 19], fill=(0, 0, 0))
+        d.text((x, 6), text, fill=(255, 255, 255))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def draw_spectrum(series, size, title, ylabel, logy=True, hlines=(), ylim=None) -> Rendered:
     """Curves against spatial frequency (cycles per voxel, 0 to Nyquist 0.5). `series` = [(label, f, y, colour)]; `hlines` = [(y, label)] reference levels."""
     fig = new_figure(size)

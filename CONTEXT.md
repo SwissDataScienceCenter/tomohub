@@ -154,7 +154,7 @@ A Slice viewer, Ortho view or Volume panel showing the Fourier transform of a Vo
 The centred 3D Fourier transform of a Reconstruction (Hann-windowed; log10 amplitude by default), stored as a Volume `f<k>` with its own pyramid; zero frequency at index n // 2. Made by a `fourier` job; not a Reconstruction of the Scan (no Recipe, no Re-projection, never "the newest Reconstruction").
 
 **Overlay (curtain, blink, checker)**:
-Display modes of a Slice viewer that put two Reconstructions of one Grid in one picture, drawn in the browser from both Volumes' tiles with the same colour range: a curtain (a left of a draggable divider, the other right of it), blink (the two alternate), a checkerboard. The divider position is saved with the panel (`split`).
+Display modes of a Slice viewer that put two Reconstructions of one Grid in one picture, drawn in the browser from both Volumes' tiles with the same colour range: a curtain (a left of a draggable divider, the other right of it), blink (the two alternate), a checkerboard. The divider position is saved with the panel (`split`). The Ortho view and the Volume panel have the curtain too (`display: curtain`, `against`, `split`): one camera and one colour range, the divider vertical on the screen; dragging it moves the divider, dragging elsewhere turns the view.
 
 **Slice-error panel**:
 Plots a per-axial-slice measure of the difference of two Reconstructions (RMS, relative RMS, correlation) against the slice number. Linked to a Slice viewer: its dashed line is the viewer's z Cursor, and a click on the curve moves that Cursor (and every viewer in its cursor group).
