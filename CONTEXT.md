@@ -142,7 +142,7 @@ The levels of a Volume at 1/2, 1/4, ... resolution (every axis halved by averagi
 _Avoid_: mipmap, thumbnails
 
 **Ortho view**:
-A 3D Panel showing the three Orthoslices as planes in space, with a window on each plane marking the part currently visible in the Slice viewer. Low resolution, about the displayed size.
+A 3D Panel showing the three Orthoslices as planes in space, with a window on each plane marking the part currently visible in the Slice viewer. Not meant to show every voxel at once. In the page each plane is a whole-plane picture of at most `max_side` voxels, and where the view is zoomed the part on screen is read again from a finer pyramid level once the view rests; snapshots and movies draw the `max_side` level only.
 
 **Volume panel**:
 A 3D Panel that renders a Volume as a volume rendering or as iso-contours.
