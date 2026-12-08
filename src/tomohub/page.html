@@ -1,13 +1,20 @@
 <!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>TomoHub</title>
 <style>
-:root{--bg:#fff;--fg:#1c1c1c;--card:#f4f4f6;--line:#d0d0d6;--acc:#2b6cb0;--warn:#b00020}
-@media (prefers-color-scheme:dark){:root{--bg:#16171a;--fg:#e8e8ea;--card:#202228;--line:#3a3d46;--acc:#7ab3f0;--warn:#ff6b7f}}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
+:root{--bg:#fff;--fg:#1c1c1c;--card:#f4f4f6;--line:#d3d5e6;--acc:#0014e6;--warn:#b00020;--panel:#f0f1ff;--brand:#000073}
+@media (prefers-color-scheme:dark){:root{--bg:#14151c;--fg:#e8e8ea;--card:#222433;--line:#3a3d52;--acc:#8d99ff;--warn:#ff6b7f;--panel:#1b1d2b;--brand:#e4e6ff}}
+input[type=range],input[type=checkbox]{accent-color:var(--acc)}
+/* branding (PSI first, developed by SDSC): a slim header row with the PSI logo and the name, and a footer; the control bar below the header row stays sticky */
+#brandbar{display:flex;align-items:center;gap:14px;padding:8px 16px;border-bottom:1px solid var(--line)} #brandbar img{height:30px;display:block}
+#brandbar .name{font:700 19px 'Space Grotesk',system-ui,sans-serif;color:var(--brand);letter-spacing:-.01em}
+#brandfoot{position:fixed;left:0;right:0;bottom:0;height:40px;z-index:3;display:flex;align-items:center;gap:12px;padding:0 16px;background:linear-gradient(90deg,#26235c,#000073);color:#d8daff;font-size:12px;white-space:nowrap;overflow:hidden}
+#brandfoot img{height:18px;display:block} #brandfoot img.psi{height:22px} #brandfoot .gap{flex:1} #brandfoot b{color:#fff;font-weight:500}
+@media (max-width:700px){#brandfoot .long{display:none}}
+body{margin:0;padding-bottom:46px;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
-header h1{font-size:16px;margin:0 8px 0 0} header label{display:flex;gap:6px;align-items:center}
+header label{display:flex;gap:6px;align-items:center}
 #slider{width:min(46vw,520px)} select,button,input[type=number]{font:inherit;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 6px}
 #status{padding:4px 16px;font-size:12px;color:#888} #status b{color:var(--warn)}
-#grid{display:grid;gap:12px;padding:12px 16px;align-items:start} .card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px;min-width:0}
+#grid{display:grid;gap:12px;padding:12px 16px;align-items:start} .card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px;min-width:0}
 .card .bar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:12px;margin-bottom:4px}.card .bar .t{font-weight:600;flex:1;min-width:0;font-size:13px} .card .bar .brk{flex-basis:100%;height:0}
 .drag{cursor:grab;user-select:none;opacity:.6;padding:0 2px}.card.over{outline:2px dashed var(--acc)}.card.dragging{opacity:.4}
 input[data-idx]::-webkit-inner-spin-button,input[data-idx]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0} input[data-idx]{-moz-appearance:textfield}
@@ -20,14 +27,15 @@ canvas,img.p{width:100%;display:block;background:#222;image-rendering:pixelated}
 .flag{color:var(--warn);font-weight:700} #msg{color:var(--warn);padding:0 16px;min-height:1em}
 #veil{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;background:rgba(128,128,140,.07);cursor:progress}
 #veil .box,#looking{display:flex;align-items:center;gap:12px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.28);padding:14px 20px;font-size:15px}
-#looking{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:40;display:none;padding:6px 14px;font-size:13px;pointer-events:none}
+#looking{position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:40;display:none;padding:6px 14px;font-size:13px;pointer-events:none}
 .spin{width:20px;height:20px;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .9s linear infinite;flex:none} #looking .spin{width:14px;height:14px;border-width:2px}
 @keyframes spin{to{transform:rotate(360deg)}} #veil small,#looking small{color:#888}
 @media (max-width:700px){#grid{grid-template-columns:1fr!important}}
 </style>
 <div id=veil role=alert aria-live=assertive><div class=box><div class=spin></div><div><b>The agent is editing the scene…</b><br><small id=veilsub></small></div></div></div>
 <div id=looking role=status><div class=spin></div><span>The agent is looking… <small id=lookingsub></small></span></div>
-<header><h1>TomoHub</h1>
+<div id=brandbar><picture><source srcset="brand/psi-white.svg" media="(prefers-color-scheme: dark)"><img src="brand/psi-dark.svg" alt="PSI"></picture><span class=name>TomoHub</span></div>
+<header>
  <label>projection <input id=slider type=range min=0 max=0 value=0> <input id=num type=number min=0 style="width:5em"></label>
  <span id=ang></span>
  <span id=gcur title="the global slice cursor: every Slice viewer (and Ortho view) with its 'global' box ticked follows these sliders"><span style="color:#777">slices</span>
@@ -37,8 +45,14 @@ canvas,img.p{width:100%;display:block;background:#222;image-rendering:pixelated}
  <label>columns <select id=cols></select></label>
  <button id=undo>undo</button></header>
 <div id=status></div><div id=msg></div><div id=grid></div>
+<footer id=brandfoot><span>developed by</span><img src="brand/sdsc-white.png" alt="Swiss Data Science Center"><span>for</span><img class=psi src="brand/psi-white.svg" alt="PSI"><span class=gap></span><span class=long><b>Paul Scherrer Institut</b> · Swiss Data Science Center</span><span>v{{version}}</span></footer>
 <script type=module>
 const $ = id => document.getElementById(id);
+// Zoom in every zoomable panel needs ⌘ or Ctrl with the wheel (a trackpad pinch arrives as Ctrl + wheel): a plain wheel or two-finger swipe scrolls the page, so no panel traps it.
+// zoomFactor(ev) is null for a plain wheel (do nothing), else the factor. A pinch comes as many small steps, so each counts for more than a wheel notch.
+const zoomFactor = ev => { if (!(ev.metaKey || ev.ctrlKey)) return null; ev.preventDefault();
+  const d = ev.deltaY * (ev.deltaMode === 1 ? 33 : 1), pinch = ev.ctrlKey && !ev.metaKey && Math.abs(d) < 40; return Math.exp(-d * (pinch ? 0.01 : 0.0015)); };
+const ZOOM_HINT = '⌘ (Ctrl) + scroll or pinch to zoom · a plain scroll moves the page';
 const MODES = ['counts','corrected','attenuation'], FLATS = ['mean','leading','trailing'];
 for (const [id, v] of [['mode', MODES], ['flat', FLATS]]) for (const m of v) $(id).add(new Option(m, m));
 let S = null, version = -1, sig = '', seq = 0;
@@ -118,7 +132,7 @@ function build() {
       (p.type !== 'frame_stats' && p.type !== 'plot' && p.type !== 'centre' && p.type !== 'spectrum' && p.type !== 'slice_error' && p.type !== 'movie' ? `<select data-cm=${pid}>${cms}</select>` : '') + `</div>` + (p.type === 'slice' ? `<div class=sl><input type=range min=0 max=0 value=0 data-sl=${pid} title="slice"></div>` : '') +
       ((p.type === 'projection' || p.type === 'viewer') ? `<canvas class=cbar data-cbar=${pid} style="display:none"></canvas>` : '') +
       (p.type === 'viewer' ? `<div class=vmsg id="vm${pid}"></div><div class=vw id="vw${pid}"><div class=vcol>${vplane(pid, 'z')}</div><div class=vcol>${vplane(pid, 'y')}${vplane(pid, 'x')}</div></div>` :
-       p.type === 'projection' ? `<div class=wrap><canvas id="c${pid}"></canvas><div class=mark id="cm${pid}"></div></div><div id="i${pid}" style="font-size:12px"></div>` : (p.type === 'movie' ? `<div class=wrap><video data-vid=${pid} controls playsinline muted style="width:100%;display:none;background:#000"></video><img class=p data-gif=${pid} style="display:none"><div id="mi${pid}" style="font-size:12px;color:#888;padding:6px"></div></div>` : GL_OK && (p.type === 'ortho' || p.type === 'volume3d') ? `<div class=wrap><canvas data-gl=${pid} title="drag to turn · ⌘ (Ctrl) + scroll to zoom · the plain wheel scrolls the page" style="width:100%;aspect-ratio:4/3;display:block;background:#1c1c1e"></canvas><div id="gi${pid}" style="font-size:11px;color:#888;padding:2px 4px"></div></div>` : `<div class=wrap><img class=p id="m${pid}" alt="${p.type}" ${p.type === 'ortho' || p.type === 'volume3d' ? `data-cam=${pid} title="drag to turn · ⌘ (Ctrl) + scroll to zoom · the plain wheel scrolls the page" style="cursor:grab;touch-action:none"` : `data-click=${pid}`}><div class=mark id="k${pid}"></div></div>`));
+       p.type === 'projection' ? `<div class=wrap><canvas id="c${pid}"></canvas><div class=mark id="cm${pid}"></div></div><div id="i${pid}" style="font-size:12px"></div>` : (p.type === 'movie' ? `<div class=wrap><video data-vid=${pid} controls playsinline muted style="width:100%;display:none;background:#000"></video><img class=p data-gif=${pid} style="display:none"><div id="mi${pid}" style="font-size:12px;color:#888;padding:6px"></div></div>` : GL_OK && (p.type === 'ortho' || p.type === 'volume3d') ? `<div class=wrap><canvas data-gl=${pid} title="drag to turn · ${ZOOM_HINT}" style="width:100%;aspect-ratio:4/3;display:block;background:#1c1c1e"></canvas><div id="gi${pid}" style="font-size:11px;color:#888;padding:2px 4px"></div></div>` : `<div class=wrap><img class=p id="m${pid}" alt="${p.type}" ${p.type === 'ortho' || p.type === 'volume3d' ? `data-cam=${pid} title="drag to turn · ${ZOOM_HINT}" style="cursor:grab;touch-action:none"` : `data-click=${pid}`}><div class=mark id="k${pid}"></div></div>`));
     g.appendChild(d);
   }
   for (const e of g.querySelectorAll('[data-rm]')) e.onclick = () => relayout(items => items.filter(x => x.pid !== e.dataset.rm), 'remove panel', {[e.dataset.rm]: null});
@@ -242,7 +256,7 @@ function paintLayout() {                              // selects that show a pan
 }
 
 function autoLabel(pid, p) {                          // what a panel shows, in words
-  const g = S.scene.global, prm = p.params, recs = S.reconstructions || [], rc = id => { const r = recs.find(x => x.id === id); return r ? (r.kind === 'fourier' ? `${id} (Fourier of ${r.source})` : `${id} (centre ${r.centre}, ${r.filter})`) : id; };
+  const g = S.scene.global, prm = p.params, recs = S.reconstructions || [], rc = id => { const r = recs.find(x => x.id === id); return r ? (r.kind === 'fourier' ? `${id} (Fourier of ${r.source})` : r.kind === 'imported' ? `${id} (imported volume)` : `${id} (centre ${r.centre}, ${r.filter})`) : id; };
   const newest = () => { const d = recs.filter(r => r.state === 'done' && r.kind !== 'fourier'); return d.length ? d[d.length - 1].id : null; };
   switch (p.type) {
     case 'projection': return `projection ${g.projection} · ${g.mode} · ${g.flat} flat`;
@@ -352,7 +366,7 @@ function camAttach(pid, im) {
   im.onpointermove = ev => { if (!drag) return; const c = {...drag.c, azimuth: drag.c.azimuth - (ev.clientX - drag.x) * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + (ev.clientY - drag.y) * 0.5))};
     drag.now = c; pending = c; preview(); };
   im.onpointerup = im.onpointercancel = () => { im.style.cursor = 'grab'; if (drag && drag.now) save(drag.now); drag = null; };
-  im.onwheel = ev => { if (!(ev.metaKey || ev.ctrlKey)) return; ev.preventDefault(); const c = cur(), z = Math.max(0.1, Math.min(20, c.zoom * Math.exp(-ev.deltaY * 0.0015))); const n = {...c, zoom: z};
+  im.onwheel = ev => { const f = zoomFactor(ev); if (f === null) return; const c = cur(), z = Math.max(0.1, Math.min(20, c.zoom * f)); const n = {...c, zoom: z};
     S.scene.panels[pid].params.camera = n; pending = n; preview(); clearTimeout(saveT); saveT = setTimeout(() => save(n), 350); };
   im.ondblclick = () => patch({panels: {[pid]: {params: {camera: null}}}}, 'reset view');
 }
@@ -430,12 +444,12 @@ async function refresh() {
 }
 
 // ---- Slice viewer: three planes drawn in the browser from 16-bit tiles of a multi-resolution pyramid (ADR 0001).
-// Wheel zooms about the pointer, drag pans, click moves the crosshair (the Cursor), double-click fits; each plane has a slider for its own slice.
+// ⌘ (Ctrl) + wheel zooms about the pointer, drag pans, click moves the crosshair (the Cursor), double-click fits; each plane has a slider for its own slice.
 // The tiles are dequantised and windowed here, so a colour-range or colormap change needs no request.
 const PL = {z: [0, 1, 2], y: [1, 0, 2], x: [2, 0, 1]};          // plane -> [fixed axis, vertical axis, horizontal axis], indices into [z, y, x]
 const VW = window.VW = {};                                                    // pid -> viewer state
 const TILE = 256, TILE_CACHE_MAX = 600, MAX_INFLIGHT = 6;                  // TILE = pyramid.TILE on the server
-const vplane = (pid, a) => `<div class=vplane data-vp="${pid}:${a}"><div class=vhead><b>${a}</b><input type=range min=0 max=0 value=0 data-vs="${pid}:${a}"><span data-vi="${pid}:${a}"></span></div><canvas data-vc="${pid}:${a}"></canvas></div>`;
+const vplane = (pid, a) => `<div class=vplane data-vp="${pid}:${a}"><div class=vhead><b>${a}</b><input type=range min=0 max=0 value=0 data-vs="${pid}:${a}"><span data-vi="${pid}:${a}"></span></div><canvas data-vc="${pid}:${a}" title="drag to pan · click moves the crosshair · double-click fits · ${ZOOM_HINT}"></canvas></div>`;
 
 function vstate(pid) {
   return VW[pid] ||= {rid: null, meta: null, cursor: null, views: {}, tiles: new Map(), want: [], inflight: 0, raf: 0, persist: 0, busy: 0, metaTimer: 0, size: {}, range: null, cmap: 'gray'};
@@ -468,8 +482,8 @@ function viewerAttach(pid) {                                      // after the D
   for (const a of ['z', 'y', 'x']) {
     const cv = root.querySelector(`[data-vc="${pid}:${a}"]`), sl = root.querySelector(`[data-vs="${pid}:${a}"]`);
     let drag = null;
-    cv.onwheel = ev => { ev.preventDefault(); if (!vs.meta) return;
-      const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top, w = vview(vs, a), f = Math.exp(-ev.deltaY * 0.0015), ns = Math.min(Math.max(w.scale * f, vfit(vs, a).scale * 0.5), 64);
+    cv.onwheel = ev => { const f = zoomFactor(ev); if (f === null || !vs.meta) return;
+      const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top, w = vview(vs, a), ns = Math.min(Math.max(w.scale * f, vfit(vs, a).scale * 0.5), 64);
       const vx = w.cx + (px - r.width / 2) / w.scale, vy = w.cy + (py - r.height / 2) / w.scale;
       vs.views[a] = vclamp(vs, a, {scale: ns, cx: vx - (px - r.width / 2) / ns, cy: vy - (py - r.height / 2) / ns}); vsyncLinks(pid); vschedule(pid); vpersist(pid); };
     cv.onpointerdown = ev => { cv.setPointerCapture(ev.pointerId); drag = {x: ev.clientX, y: ev.clientY, moved: false, v: {...vview(vs, a)}};
@@ -827,7 +841,7 @@ function glInteract(pid, st) {                                    // dragging tu
   cv.onpointerdown = ev => { cv.setPointerCapture(ev.pointerId); drag = {x: ev.clientX, y: ev.clientY, c: {...st.cam}}; st.drag = true; cv.style.cursor = 'grabbing'; };
   cv.onpointermove = ev => { if (!drag) return; st.cam = {...drag.c, azimuth: drag.c.azimuth - (ev.clientX - drag.x) * 0.5, elevation: Math.max(-89, Math.min(89, drag.c.elevation + (ev.clientY - drag.y) * 0.5))}; drag.moved = true; glSchedule(pid); glFollow(pid); };
   cv.onpointerup = cv.onpointercancel = () => { cv.style.cursor = 'grab'; if (drag && drag.moved) save(); drag = null; st.drag = false; glSchedule(pid); };
-  cv.onwheel = ev => { if (!(ev.metaKey || ev.ctrlKey)) return; ev.preventDefault(); st.cam = {...st.cam, zoom: Math.max(0.1, Math.min(20, st.cam.zoom * Math.exp(-ev.deltaY * 0.0015)))}; glSchedule(pid); glFollow(pid); clearTimeout(st.saveT); st.saveT = setTimeout(save, 350); };
+  cv.onwheel = ev => { const f = zoomFactor(ev); if (f === null) return; st.cam = {...st.cam, zoom: Math.max(0.1, Math.min(20, st.cam.zoom * f))}; glSchedule(pid); glFollow(pid); clearTimeout(st.saveT); st.saveT = setTimeout(save, 350); };
   cv.onlostpointercapture = () => { if (drag) { if (drag.moved) save(); drag = null; } st.drag = false; cv.style.cursor = 'grab'; glSchedule(pid); };
   cv.ondblclick = () => glResetView(pid);
 }

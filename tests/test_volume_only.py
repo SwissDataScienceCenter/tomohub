@@ -216,6 +216,8 @@ def test_the_page_hides_the_projection_controls_and_draws_the_volume(tmp_path):
             assert hidden["slider"] == hidden["mode"] == hidden["flat"] == "none", hidden
             assert "reconstruction-only" in hidden["status"] and "0 projections" not in hidden["status"], hidden["status"]
             assert not {"projection", "sinogram", "frame_stats", "centre", "reproj"} & set(hidden["add"]) and {"viewer", "ortho", "volume3d", "spectrum"} <= set(hidden["add"]), hidden["add"]
+            title = pg.inner_text("body")
+            assert "(imported volume)" in title and "centre null" not in title, title     # an imported volume has no centre or filter to name
             assert not errors, errors
     finally:
         stop(proc)

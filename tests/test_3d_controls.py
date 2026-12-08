@@ -21,6 +21,7 @@ def test_reset_view_and_colormap_chooser(server3d):
             const x = t.getContext('2d'); x.drawImage(c, 0, 0); const d = x.getImageData(0, 0, t.width, t.height).data; let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * (i % 97); return s; }""", pid)
         box = pg.evaluate("(() => { const r = document.querySelector('canvas[data-gl=p3]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
         for pid in ("p3", "p2"):
+            pg.evaluate("(pid) => document.querySelector('canvas[data-gl=' + pid + ']').scrollIntoView({block: 'center'})", pid)      # clear of the fixed footer
             box = pg.evaluate("(pid) => { const r = document.querySelector('canvas[data-gl=' + pid + ']').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }", pid)
             pg.mouse.move(box[0] + box[2] * 0.5, box[1] + box[3] * 0.5); pg.mouse.down(); pg.mouse.move(box[0] + box[2] * 0.8, box[1] + box[3] * 0.3, steps=8); pg.mouse.up(); time.sleep(1.8)
             assert state()[pid]["params"]["camera"] is not None

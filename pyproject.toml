@@ -20,7 +20,7 @@ dev = ["pytest", "playwright"]
 tomohub = "tomohub.cli:main"
 
 [tool.setuptools.package-data]
-tomohub = ["page.html"]
+tomohub = ["page.html", "brand/*"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -146,6 +146,7 @@ def test_the_page_draws_the_3d_panels_itself_and_turning_them_costs_no_request(s
         state = lambda: json.loads(http(ui, "state")[2])["scene"]["panels"]
         assert state()["p3"]["params"]["camera"] is None
         # drag the volume panel: no picture is requested from the server while turning, and the camera is saved at the end
+        pg.evaluate("document.querySelector('canvas[data-gl=p3]').scrollIntoView({block: 'center'})")      # clear of the fixed footer
         box = pg.evaluate("(() => { const r = document.querySelector('canvas[data-gl=p3]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
         before = stats("p3"); n0 = len(requests)
         pg.mouse.move(box[0] + box[2] * 0.5, box[1] + box[3] * 0.5); pg.mouse.down(); pg.mouse.move(box[0] + box[2] * 0.8, box[1] + box[3] * 0.4, steps=12)
@@ -161,7 +162,7 @@ def test_the_page_draws_the_3d_panels_itself_and_turning_them_costs_no_request(s
         # zoom the viewer: its window is saved, and the Ortho view follows the viewer's cursor with a plane request only (no picture)
         vb = pg.evaluate("(() => { const r = document.querySelector('[data-vc=\"p1:z\"]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
         n1 = len(requests)
-        pg.mouse.move(vb[0] + vb[2] / 2, vb[1] + vb[3] / 2); pg.mouse.wheel(0, -600); time.sleep(1.5)
+        pg.mouse.move(vb[0] + vb[2] / 2, vb[1] + vb[3] / 2); pg.keyboard.down("Control"); pg.mouse.wheel(0, -600); pg.keyboard.up("Control"); time.sleep(1.5)
         vis = state()["p1"]["params"]["visible"]
         assert vis and set(vis) == {"z", "y", "x"} and vis["z"][2] - vis["z"][0] < 48 * 0.9, vis
         assert not [r for r in requests[n1:] if "/panel/p2" in r]

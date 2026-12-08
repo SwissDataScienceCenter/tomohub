@@ -143,7 +143,7 @@ def test_viewer_draws_zooms_pans_and_moves_the_crosshair(vserver):
         assert cur[0] == 10 and abs(cur[1] - 150 * 0.25 * (340 / 340) * 1.0 * (340 / 340)) < 80 and 150 <= cur[2] <= 190, cur            # z unchanged; (y, x) under the pointer
         # wheel zooms the plane (a view is stored), double-click fits again
         pg.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
-        pg.mouse.wheel(0, -600); time.sleep(1.2)
+        pg.keyboard.down("Control"); pg.mouse.wheel(0, -600); pg.keyboard.up("Control"); time.sleep(1.2)
         v = json.loads(http(ui, "state")[2])["scene"]["panels"]["p1"]["params"]["views"]
         assert v and v["z"][0] > 0
         pg.dblclick("canvas[data-vc='p1:z']"); time.sleep(1.0)
@@ -239,7 +239,7 @@ def test_two_viewers_move_together_and_the_difference_view_shows_the_difference(
             pg.wait_for_function(f"({lit})('{pid}')", timeout=20000)
         # zoom in the first viewer: the second and the difference viewer follow at once, before anything is saved
         box = pg.locator("canvas[data-vc='p1:z']").bounding_box()
-        pg.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5); pg.mouse.wheel(0, -500)
+        pg.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5); pg.keyboard.down("Control"); pg.mouse.wheel(0, -500); pg.keyboard.up("Control")
         pg.wait_for_function("window.VW.p2.views.z && window.VW.p3.views.z && window.VW.p2.views.z.scale === window.VW.p1.views.z.scale", timeout=3000)
         # a click in the second viewer moves the crosshair of the first
         box2 = pg.locator("canvas[data-vc='p2:z']").bounding_box()
@@ -297,3 +297,48 @@ def test_panels_have_labels_and_an_optional_colour_bar(vserver2):
         assert pg.evaluate("getComputedStyle(document.querySelector('[data-cbar=p1]')).display") == "none"
         assert not errors, errors
         b.close()
+
+
+def test_every_zoomable_panel_uses_the_same_wheel_rule():
+    """One helper decides: a plain wheel never zooms (it scrolls the page) in any panel; no handler reads deltaY or prevents the default on its own."""
+    import re
+    from tomohub import web
+    handlers = re.findall(r"onwheel = ev => \{[^\n]*", web.PAGE)
+    assert len(handlers) == 3 and all("const f = zoomFactor(ev); if (f === null" in h for h in handlers), handlers
+    assert "addEventListener('wheel'" not in web.PAGE
+
+
+def test_a_plain_wheel_over_a_slice_plane_scrolls_the_page_and_ctrl_cmd_or_pinch_zoom(tmp_path):
+    import os
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/myhome/tt_viewer/.browsers")
+    from test_3d import pw
+    from test_e2e import free_port, http, start, stop
+    ws, ui, mp = tmp_path / "ws", free_port(), free_port()
+    h = Hub(str(ws), read_roots=[str(tmp_path)])
+    np.save(tmp_path / "v.npy", np.random.default_rng(0).random((24, 64, 64)).astype(np.float32))
+    rid = h.import_volume("rv", str(tmp_path / "v.npy"))["id"]
+    for _ in range(300):
+        if h.jobs_info("poll", rid)["state"] == "done" and h.volume_meta(rid)["pyramid"]["state"] == "done":
+            break
+        time.sleep(0.1)
+    proc = start(ws, tmp_path, ui, mp, tmp_path / "s.log")
+    try:
+        http(ui, "apply", {"patch": {"sources": {"scan": {"workspace": "rv"}}, "panels": {"new:a": {"type": "viewer", "grid": {"row": 0, "col": 0, "w": 2, "h": 1}, "params": {"recon": rid}}}}})
+        with pw.sync_playwright() as p:
+            pg = p.chromium.launch().new_page(viewport={"width": 1300, "height": 500})
+            pg.goto(f"http://127.0.0.1:{ui}/")
+            pg.wait_for_function("document.querySelectorAll('[data-vc]').length >= 3", timeout=30000)
+            time.sleep(1.5)
+            views = lambda: json.loads(http(ui, "state")[2])["scene"]["panels"]["p1"]["params"]["views"]
+            pg.evaluate("document.querySelector(\"canvas[data-vc='p1:z']\").scrollIntoView({block: 'start'})"); time.sleep(0.3)
+            box = pg.evaluate("(() => { const r = document.querySelector(\"canvas[data-vc='p1:z']\").getBoundingClientRect(); return [r.left + r.width / 2, r.top + 150]; })()")
+            s0 = pg.evaluate("window.scrollY")
+            pg.mouse.move(*box); pg.mouse.wheel(0, 120); time.sleep(1.2)
+            assert views() is None and pg.evaluate("window.scrollY") > s0                          # no zoom, the page moved
+            for key, delta in (("Control", -300), ("Meta", -300), ("Control", -8)):               # wheel notch with Ctrl or Cmd, and a pinch step
+                pg.evaluate("document.querySelector(\"canvas[data-vc='p1:z']\").scrollIntoView({block: 'start'})"); time.sleep(0.3)
+                before, s1 = (views() or {}).get("z", [0])[0], pg.evaluate("window.scrollY")
+                pg.keyboard.down(key); pg.mouse.move(*box); pg.mouse.wheel(0, delta); pg.keyboard.up(key); time.sleep(1.3)
+                assert views()["z"][0] > before and pg.evaluate("window.scrollY") == s1, (key, delta, before, views())
+    finally:
+        stop(proc)

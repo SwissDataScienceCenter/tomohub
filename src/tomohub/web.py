@@ -13,9 +13,11 @@ import numpy as np
 from aiohttp import web
 from matplotlib import colormaps
 
+from . import __version__
 from .errors import TomoHubError
 
-PAGE = open(os.path.join(os.path.dirname(__file__), "page.html")).read()
+PAGE = open(os.path.join(os.path.dirname(__file__), "page.html")).read().replace("{{version}}", __version__)
+BRAND = {n: os.path.join(os.path.dirname(__file__), "brand", n) for n in ("psi-dark.svg", "psi-white.svg", "sdsc-white.png")}     # the logos of the header and footer
 
 
 def make_app(hub) -> web.Application:
@@ -35,6 +37,12 @@ def make_app(hub) -> web.Application:
 
     async def state(r):
         return web.json_response(await loop_run(ctl_pool, hub.status))
+
+    async def brand(r):
+        path = BRAND.get(r.match_info["name"])
+        if path is None:
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Cache-Control": "max-age=3600"})
 
     async def agent(_):
         return web.json_response(hub.agent_activity(), headers={"Cache-Control": "no-store"})          # answered on the event loop, never behind the hub lock: it must work while the agent holds it
@@ -160,7 +168,7 @@ def make_app(hub) -> web.Application:
             return err(e)
         return web.FileResponse(path, headers={"Cache-Control": "no-store"})          # FileResponse answers Range requests: the browser can seek
 
-    routes = [web.get("/movie/{name}", movie_file), web.post("/clientlog", clientlog), web.get("/oplane", oplane), web.get("/vol3d", vol3d), web.get("/vmeta", vmeta), web.get("/vtile", vtile), web.get("/", index), web.get("/state", state), web.get("/agent", agent), web.post("/apply", apply_), web.post("/undo", undo_), web.get("/tile", tile),
+    routes = [web.get("/movie/{name}", movie_file), web.post("/clientlog", clientlog), web.get("/oplane", oplane), web.get("/vol3d", vol3d), web.get("/vmeta", vmeta), web.get("/vtile", vtile), web.get("/", index), web.get("/state", state), web.get("/brand/{name}", brand), web.get("/agent", agent), web.post("/apply", apply_), web.post("/undo", undo_), web.get("/tile", tile),
               web.get("/lut/{name}", lut), web.get("/panel/{pid}.png", panel_png), web.post("/click", click)]
     app = web.Application()
     app.add_routes(routes)
