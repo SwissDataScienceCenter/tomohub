@@ -58,7 +58,7 @@ The complete, saved list of choices that turns a Scan into a Reconstruction: whi
 _Avoid_: pipeline, config, parameters
 
 **Reconstruction job**:
-A running or finished execution of a Recipe on the GPU node.
+A running or finished execution of a Recipe on the GPU node. While any background job runs (a reconstruction, re-projection, Fourier volume, movie, or the preparation of a finished Volume: its zoom levels and this node's x-ordered copy) the page shows a chip with a progress bar at the right of the brand bar, and a popover with a bar and a cancel button per job; a finished job stays listed for a few seconds, with its error if it failed. The Status lists the same jobs with `key`, `label`, `done`, `total`.
 
 **Re-projection**:
 The forward projection of a Reconstruction at the Scan's angles, to be compared with the measured Projections.

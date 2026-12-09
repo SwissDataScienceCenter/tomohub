@@ -70,7 +70,7 @@ def test_hub_serves_meta_and_tiles_and_starts_the_pyramid_builder(tmp_path):
     ws = h.scan.workspace.root
     vol = fake_recon(ws)
     m = h.volume_meta()
-    assert h.status()["jobs"] == []                                                        # status() works while a pyramid builder runs (it once crashed on the builder's key)
+    assert isinstance(h.status()["jobs"], list)                                                    # status() works while a pyramid builder runs (it once crashed on the builder's key)
     assert m["recon"] == "r1" and m["shape"] == [20, 150, 170] and m["pyramid"]["state"] in ("building", "done")
     for _ in range(100):                                                                   # the builder runs in a worker process
         m = h.volume_meta()

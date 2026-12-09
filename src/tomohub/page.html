@@ -8,6 +8,19 @@ input[type=range],input[type=checkbox]{accent-color:var(--acc)}
 #brandbar .name{font:700 19px 'Space Grotesk',system-ui,sans-serif;color:var(--brand);letter-spacing:-.01em}
 #brandfoot{position:fixed;left:0;right:0;bottom:0;height:40px;z-index:3;display:flex;align-items:center;gap:12px;padding:0 16px;background:linear-gradient(90deg,#26235c,#000073);color:#d8daff;font-size:12px;white-space:nowrap;overflow:hidden}
 #brandfoot img{height:18px;display:block} #brandfoot img.psi{height:22px} #brandfoot .gap{flex:1} #brandfoot b{color:#fff;font-weight:500}
+/* background jobs: a chip at the right of the brand bar (the first job's bar), a popover with every job's own bar and a cancel button; a finished job stays visible for a few seconds */
+#jobs{margin-left:auto;position:relative;display:none} #jobs.on{display:block}
+#jobchip{display:flex;align-items:center;gap:8px;max-width:min(60vw,560px);cursor:pointer;padding:3px 10px;font-size:12px;border-radius:14px}
+#jobchip .jl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0} #jobchip .more{color:#888}
+.pb{display:block;position:relative;overflow:hidden;width:110px;height:7px;border-radius:4px;background:var(--line);flex:none} .pb i{position:absolute;left:0;top:0;bottom:0;background:var(--acc);border-radius:4px;transition:width .6s linear}
+.pb.ind i{width:35%!important;animation:ind 1.3s ease-in-out infinite alternate;transition:none} @keyframes ind{from{left:0}to{left:65%}}
+#jobchip .pc{min-width:2.6em;text-align:right;color:#888;font-variant-numeric:tabular-nums}
+#jobpop{display:none;position:absolute;right:0;top:100%;z-index:6;width:min(440px,90vw);padding:6px 10px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.28)}
+#jobs:hover #jobpop,#jobs.open #jobpop{display:block}
+.jrow{padding:6px 0;font-size:12px} .jrow+.jrow{border-top:1px solid var(--line)} .jrow .top{display:flex;gap:8px;align-items:center} .jrow .lab{flex:1;min-width:0;overflow-wrap:anywhere}
+.jrow .pb{width:100%;margin-top:4px;height:6px} .jrow .sub{color:#888;margin-top:2px;font-variant-numeric:tabular-nums} .jrow button{padding:0 6px;line-height:1.3}
+.jrow.ok .lab{color:#1a7f37} .jrow.bad .lab{color:var(--warn)} .jrow.ok .pb i{background:#1a7f37} .jrow.bad .pb i{background:var(--warn)}
+@media (prefers-color-scheme:dark){.jrow.ok .lab{color:#5fd07f} .jrow.ok .pb i{background:#5fd07f}}
 @media (max-width:700px){#brandfoot .long{display:none}}
 body{margin:0;padding-bottom:46px;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
@@ -34,7 +47,7 @@ canvas,img.p{width:100%;display:block;background:#222;image-rendering:pixelated}
 </style>
 <div id=veil role=alert aria-live=assertive><div class=box><div class=spin></div><div><b>The agent is editing the scene…</b><br><small id=veilsub></small></div></div></div>
 <div id=looking role=status><div class=spin></div><span>The agent is looking… <small id=lookingsub></small></span></div>
-<div id=brandbar><picture><source srcset="brand/psi-white.svg" media="(prefers-color-scheme: dark)"><img src="brand/psi-dark.svg" alt="PSI"></picture><span class=name>TomoHub</span></div>
+<div id=brandbar><picture><source srcset="brand/psi-white.svg" media="(prefers-color-scheme: dark)"><img src="brand/psi-dark.svg" alt="PSI"></picture><span class=name>TomoHub</span><div id=jobs><button id=jobchip type=button title="background jobs"></button><div id=jobpop></div></div></div>
 <header>
  <label>projection <input id=slider type=range min=0 max=0 value=0> <input id=num type=number min=0 style="width:5em"></label>
  <span id=ang></span>
@@ -337,9 +350,9 @@ function paint() {                                    // redraw the content of e
   for (const o of $('add').options) if (['projection', 'sinogram', 'frame_stats', 'centre', 'reproj'].includes(o.value || o.text)) o.hidden = o.disabled = noProj;
   $('mode').value = g.mode; $('flat').value = g.flat;
   $('ang').textContent = S.scan && S.scan.angles ? `${(S.scan.angles.first + (S.scan.angles.last - S.scan.angles.first) * g.projection / Math.max(1, n - 1)).toFixed(2)}°` : '';
-  const jobs = S.jobs.map(j => `${j.kind} ${j.done}/${j.total}`).join(', ');
+  jobsChip(S);
   $('status').innerHTML = (S.scan ? (n === 0 ? `${S.scan.name}: reconstruction-only (no projections)` : `${S.scan.name}: ${n} projections, ${S.scan.detector_shape.join('×')}, selection ${S.scan.selection.n_selected}/${n}, mask ${S.scan.detector_mask.pixels} px + ${S.scan.detector_mask.regions} regions`) : 'no scan loaded — ask the agent to open_scan (or import_volume) and apply sources.scan')
-    + (S.scan_proposed ? ' <b>(proposed layout, not yet confirmed)</b>' : '') + (jobs ? ` · running: ${jobs}` : '') + S.warnings.map(w => ` · <b>${w}</b>`).join('') + ` · RSS ${S.process_rss_gb} GB`;
+    + (S.scan_proposed ? ' <b>(proposed layout, not yet confirmed)</b>' : '') + S.warnings.map(w => ` · <b>${w}</b>`).join('') + ` · RSS ${S.process_rss_gb} GB`;
   for (const [pid, p] of Object.entries(S.scene.panels)) {
     if (p.type === 'projection') requestTile(pid, g.projection);
     else if (p.type === 'viewer') viewerPaint(pid, p);
@@ -571,7 +584,7 @@ async function vloadMeta(pid) {
   if (!j.recon) { vs.meta = null; if (msg) msg.textContent = 'no finished Reconstruction yet'; vs.metaTimer = setTimeout(() => vloadMeta(pid), 2000); return; }
   const first = !vs.meta || vs.rid !== j.recon; vs.rid = j.recon; vs.meta = j;
   const py = j.pyramid || {};
-  if (msg) msg.textContent = py.state === 'done' ? '' : py.state === 'failed' ? 'pyramid failed: ' + py.error : `building the pyramid (${(py.done_levels || [0]).length - 1}/${(py.levels || []).length - 1} levels)…`;
+  if (msg) msg.textContent = py.state === 'done' ? '' : py.state === 'failed' ? 'pyramid failed: ' + py.error : `building the pyramid (${(py.done_levels || [0]).length - 1}/${(py.levels || []).length - 1} levels${py.progress ? ', ' + Math.round(100 * py.progress.done / Math.max(py.progress.total, 1)) + '%' : ''})…`;
   if (py.state !== 'done' && py.state !== 'failed') vs.metaTimer = setTimeout(() => vloadMeta(pid), 1500);
   if (first) { vs.tiles.clear(); vs.size = {}; vresize(pid); }
   vsliders(pid); showRange(pid, vs.range && Array.isArray(vs.range) ? vs.range : j.range); vschedule(pid);
@@ -1075,8 +1088,49 @@ $('add').onchange = () => { const t = $('add').value; $('add').value = ''; if (!
   patch({panels: {'new:x': t === 'ortho' && v ? {type: t, params: {viewer: v}} : {type: t}}}, 'add ' + t); };
 $('cols').onchange = () => relayout(items => items, 'columns', {}, +$('cols').value);
 $('undo').onclick = () => api('undo', {}).then(refresh);
+// ---- background jobs (S.jobs: key, kind, label, done, total, unit, cancel): the chip in the brand bar and its popover
+const JOBSEEN = {}, JOBEND = [], JOBROW = {};           // per key: first sighting (for the time left); jobs that just ended (kept a few seconds); popover rows
+const JOBSHOW_MS = 9000, esc = t => String(t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const jobFrac = j => j.total > 0 ? Math.max(0, Math.min(1, j.done / j.total)) : null;
+const jobLeft = (j, now) => { const f = jobFrac(j), q = JOBSEEN[j.key]; if (f == null || !q) return ''; const df = f - q.f0, dt = (now - q.t0) / 1000;
+  if (df < 0.03 || dt < 5) return ''; const s = (1 - f) * dt / df; return s < 90 ? ` · about ${Math.max(5, Math.round(s / 5) * 5)} s left` : ` · about ${Math.round(s / 60)} min left`; };
+function jobOutcome(j, s) {                               // how a job that left the list ended, from the rest of the Status
+  const id = String(j.key), name = j.label;
+  const r = id.startsWith('movie:') ? (s.movies || []).find(m => m.id === id.slice(6)) : id.startsWith('reproj:') ? ((s.reconstructions || []).find(m => m.id === id.slice(7)) || {}).reprojection : /^(pyramid|xcopy):/.test(id) ? null : (s.reconstructions || []).find(m => m.id === id);
+  const st = r && r.state;
+  if (st === 'cancelled') return {name, cls: '', text: 'cancelled'};
+  if (st === 'failed' || st === 'interrupted') return {name, cls: 'bad', text: `${st}${r.error ? ': ' + r.error : ''}`.slice(0, 220)};
+  return {name, cls: 'ok', text: 'done'};
+}
+function jobsChip(s) {
+  const now = Date.now(), prep = j => /^(pyramid|xcopy):/.test(j.key), jobs = [...(s.jobs || []).filter(j => !prep(j)), ...(s.jobs || []).filter(prep)], live = new Set(jobs.map(j => j.key));
+  for (const j of jobs) if (!JOBSEEN[j.key]) JOBSEEN[j.key] = {t0: now, f0: jobFrac(j) ?? 0, job: j}; else JOBSEEN[j.key].job = j;
+  for (const k of Object.keys(JOBSEEN)) if (!live.has(k)) { JOBEND.push({...jobOutcome(JOBSEEN[k].job, s), key: k, until: now + JOBSHOW_MS}); delete JOBSEEN[k]; }
+  while (JOBEND.length && JOBEND[0].until < now) JOBEND.shift();
+  const rows = [...jobs.map(j => ({key: j.key, job: j})), ...JOBEND.map(e => ({key: 'end:' + e.key + e.until, end: e}))];
+  $('jobs').classList.toggle('on', rows.length > 0);
+  if (!rows.length) { $('jobs').classList.remove('open'); return; }
+  const first = jobs[0], f = first ? jobFrac(first) : null, last = JOBEND.filter(e => e.cls === 'bad').pop() || JOBEND.filter(e => e.cls === 'ok' && !/^(pyramid|xcopy):/.test(e.key)).pop() || JOBEND[JOBEND.length - 1];      // a failure first, then a finished job the person asked for, then the preparation of views
+  $('jobchip').innerHTML = first ? `<span class=jl>${esc(first.label)}</span><span class="pb${f == null ? ' ind' : ''}"><i style="width:${f == null ? 35 : Math.round(f * 100)}%"></i></span><span class=pc>${f == null ? '' : Math.round(f * 100) + '%'}</span>${jobs.length > 1 ? `<span class=more>+${jobs.length - 1}</span>` : ''}`
+    : `<span class=jl style="color:${last.cls === 'bad' ? 'var(--warn)' : last.cls === 'ok' ? '#1a7f37' : 'inherit'}">${last.cls === 'ok' ? '✓' : last.cls === 'bad' ? '✗' : '•'} ${esc(last.name)} · ${esc(last.text)}</span>`;
+  const seen = new Set();
+  for (const {key, job, end} of rows) {
+    seen.add(key);
+    let el = JOBROW[key];
+    if (!el) { el = JOBROW[key] = document.createElement('div'); el.className = 'jrow'; el.innerHTML = '<div class=top><span class=lab></span><button type=button hidden title="cancel this job">cancel</button></div><span class=pb><i></i></span><div class=sub></div>'; $('jobpop').appendChild(el); el.querySelector('button').dataset.key = key; }
+    const fr = end ? 1 : jobFrac(job), pb = el.querySelector('.pb');
+    el.className = 'jrow' + (end ? ' ' + end.cls : '');
+    el.querySelector('.lab').textContent = end ? `${end.cls === 'ok' ? '✓ ' : end.cls === 'bad' ? '✗ ' : ''}${end.name}` : job.label;
+    pb.classList.toggle('ind', fr == null); pb.firstChild.style.width = fr == null ? '35%' : `${(fr * 100).toFixed(1)}%`;
+    el.querySelector('.sub').textContent = end ? end.text : (fr == null ? (job.state === 'queued' ? 'queued…' : 'working…') : job.unit === '%' ? `${Math.round(fr * 100)}%` : `${job.done}/${job.total} ${job.unit || ''}`) + jobLeft(job, now);
+    const b = el.querySelector('button'); b.hidden = !job || !job.cancel;
+  }
+  for (const k of Object.keys(JOBROW)) if (!seen.has(k)) { JOBROW[k].remove(); delete JOBROW[k]; }
+}
+$('jobchip').onclick = () => $('jobs').classList.toggle('open');
+$('jobpop').onclick = async e => { const b = e.target.closest('button[data-key]'); if (!b) return; b.disabled = true; b.textContent = 'cancelling…'; try { await api('cancel', {key: b.dataset.key}); } catch (x) { say(String(x.message || x)); } };
 let hadJobs = false;
-setInterval(async () => { try { const s = await api('state'); const was = hadJobs; hadJobs = s.jobs.length > 0; if (s.version !== version || s.jobs.length || was) { S = s; version = s.version; if (JSON.stringify(Object.keys(s.scene.panels)) !== JSON.stringify(Object.keys(S.scene.panels))) sig = ''; await refresh(); } } catch (e) {} }, 1500);
+setInterval(async () => { try { const s = await api('state'); const was = hadJobs; hadJobs = s.jobs.length > 0; jobsChip(s); if (s.version !== version || s.jobs.length || was) { S = s; version = s.version; if (JSON.stringify(Object.keys(s.scene.panels)) !== JSON.stringify(Object.keys(S.scene.panels))) sig = ''; await refresh(); } } catch (e) {} }, 1500);
 // ---- what the agent is doing: a call that changes things covers the page (the person's edits are refused meanwhile, as in the tt-viewer); a look shows a small notice.
 // Polled often and answered without the hub lock, so it works exactly when the page is otherwise stuck behind the agent's call.
 let agentWas = false;

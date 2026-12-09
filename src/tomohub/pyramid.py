@@ -41,8 +41,8 @@ def halve(a: np.ndarray) -> np.ndarray:
     return a.reshape(z // 2, 2, y // 2, 2, x // 2, 2).mean(axis=(1, 3, 5), dtype=np.float32)
 
 
-def halve_streaming(src, dst, chunk_rows: int = 32):
-    """dst[k] = halve of src rows 2k, 2k+1 ..., chunk by chunk (src and dst may be memory maps)."""
+def halve_streaming(src, dst, chunk_rows: int = 32, tick=None):
+    """dst[k] = halve of src rows 2k, 2k+1 ..., chunk by chunk (src and dst may be memory maps). `tick(n)` is told how many source rows each chunk covered."""
     z = src.shape[0]
     for z0 in range(0, z, 2 * chunk_rows):
         z1 = min(z0 + 2 * chunk_rows, z)
@@ -50,6 +50,8 @@ def halve_streaming(src, dst, chunk_rows: int = 32):
         if (z1 - z0) % 2 and z1 == z:                    # an odd last row: repeat it (halve() does)
             pass
         dst[z0 // 2:(z0 // 2) + (z1 - z0 + 1) // 2] = halve(block)
+        if tick:
+            tick(z1 - z0)
 
 
 def build(rdir: str, progress=None) -> dict:
@@ -63,6 +65,18 @@ def build(rdir: str, progress=None) -> dict:
     meta.update(state="building", tile=TILE, levels=[{"level": k, "shape": list(s)} for k, s in enumerate(shapes)], started=meta.get("started") or time.time(), error=None)
     done = set(meta.get("done_levels", [0]))
     write_json(meta_path, meta)
+    todo = [k for k in range(1, len(shapes)) if not (k in done and os.path.exists(os.path.join(pdir, f"L{k}.npy")))]
+    work = {"total": float(sum(np.prod(shapes[k - 1]) for k in todo)) or 1.0, "done": 0.0, "t": 0.0}      # voxels read: the first level is nearly all of it
+
+    def tick(k):
+        per_row = float(np.prod(shapes[k - 1][1:]))
+
+        def f(rows):
+            work["done"] += rows * per_row
+            if time.time() - work["t"] >= 1.0:                   # the viewer shows this as a progress bar
+                work["t"] = time.time()
+                write_json(meta_path, {**meta, "progress": {"done": work["done"], "total": work["total"], "level": k, "levels": len(shapes) - 1}})
+        return f
     prev = vol
     for k in range(1, len(shapes)):
         path = os.path.join(pdir, f"L{k}.npy")
@@ -71,7 +85,7 @@ def build(rdir: str, progress=None) -> dict:
             continue
         tmp = path + ".tmp"
         out = np.lib.format.open_memmap(tmp, mode="w+", dtype=np.float32, shape=shapes[k])
-        halve_streaming(prev, out)
+        halve_streaming(prev, out, tick=tick(k))
         out.flush(); del out
         os.replace(tmp, path)
         prev = np.load(path, mmap_mode="r")
@@ -90,6 +104,7 @@ def build(rdir: str, progress=None) -> dict:
         lo, hi = np.percentile(s, (0.01, 99.99)); span = max(float(hi - lo), 1e-12)
         meta.update(qlo=float(lo - 0.25 * span), qhi=float(hi + 0.25 * span))
     meta.update(state="done", finished=time.time(), done_levels=sorted(done | {0}))
+    meta.pop("progress", None)
     write_json(meta_path, meta)
     return meta
 
@@ -184,12 +199,20 @@ def build_x_cache(rdir: str, min_voxels: int = X_CACHE_MIN_VOXELS, rows: int = 8
         return None
     source = x_cache_source(rdir)                            # as it was when the reading began
     tmp = f"{path}.{os.getpid()}.tmp"
+    said = [0.0]
+
+    def tell(done):                                          # `<copy>.progress`: what the viewer shows as a progress bar while this runs
+        if time.time() - said[0] >= 1.0 or done >= z:
+            said[0] = time.time()
+            write_json(path + ".progress", {"done": done, "total": z, "pid": os.getpid()})
     try:
+        tell(0)
         dst = np.lib.format.open_memmap(tmp, mode="w+", dtype=np.float32, shape=(x, z, y))
         with ThreadPoolExecutor(rows) as readers:            # shared storage gives several times more to several readers than to one
             for z0 in range(0, z, rows):
                 block = np.stack(list(readers.map(lambda i: np.array(vol[i], np.float32), range(z0, min(z0 + rows, z)))))
                 dst[:, z0:z0 + len(block), :] = block.transpose(2, 0, 1)
+                tell(z0 + len(block))
         dst.flush(); del dst
         if os.path.exists(path + ".json"):                   # never an old description beside new data
             os.remove(path + ".json")
@@ -198,6 +221,8 @@ def build_x_cache(rdir: str, min_voxels: int = X_CACHE_MIN_VOXELS, rows: int = 8
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
+        if os.path.exists(path + ".progress"):
+            os.remove(path + ".progress")
     return path
 
 

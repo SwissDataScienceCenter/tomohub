@@ -55,6 +55,14 @@ def make_app(hub) -> web.Application:
             return err(e)
         return web.json_response(res)
 
+    async def cancel_(r):
+        """The job chip's cancel button: `key` is the job's entry in the Status."""
+        body = await r.json()
+        try:
+            return web.json_response(await loop_run(ctl_pool, hub.cancel_job, body["key"]))
+        except TomoHubError as e:
+            return err(e)
+
     async def undo_(r):
         return web.json_response({"undone": await loop_run(ctl_pool, hub.undo, 1)})
 
@@ -172,7 +180,7 @@ def make_app(hub) -> web.Application:
             return err(e)
         return web.FileResponse(path, headers={"Cache-Control": "no-store"})          # FileResponse answers Range requests: the browser can seek
 
-    routes = [web.get("/movie/{name}", movie_file), web.post("/clientlog", clientlog), web.get("/oplane", oplane), web.get("/vol3d", vol3d), web.get("/vmeta", vmeta), web.get("/vtile", vtile), web.get("/", index), web.get("/state", state), web.get("/brand/{name}", brand), web.get("/agent", agent), web.post("/apply", apply_), web.post("/undo", undo_), web.get("/tile", tile),
+    routes = [web.get("/movie/{name}", movie_file), web.post("/clientlog", clientlog), web.get("/oplane", oplane), web.get("/vol3d", vol3d), web.get("/vmeta", vmeta), web.get("/vtile", vtile), web.get("/", index), web.get("/state", state), web.get("/brand/{name}", brand), web.get("/agent", agent), web.post("/apply", apply_), web.post("/cancel", cancel_), web.post("/undo", undo_), web.get("/tile", tile),
               web.get("/lut/{name}", lut), web.get("/panel/{pid}.png", panel_png), web.post("/click", click)]
     app = web.Application()
     app.add_routes(routes)

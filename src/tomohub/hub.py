@@ -675,6 +675,10 @@ class Hub:
             return {"id": f"reproj:{rid}", "cancelling": True}
         raise TomoHubError("bad_action", f"unknown action {action!r}", "action", "use list, poll or cancel")
 
+    @staticmethod
+    def _job_label(j: dict) -> str:
+        return {"centre_sweep": "rotation-centre sweep", "frame_stats": "frame statistics of all projections"}.get(j["kind"], j["kind"]) + (f" · {j['phase']}" if j.get("phase") else "")
+
     def _recon_job_entries(self) -> list:
         sc = self.scan
         if sc is None:
@@ -683,16 +687,57 @@ class Hub:
         self._reap(ws)
         self._reap_reproj(ws)
         self._reap_movies(ws)
-        out = [{"kind": r["kind"], "id": r["id"], "state": "running", "done": r["done_rows"] or 0, "total": r["total_rows"] or 0}
-               for r in recons.list_recons(ws) if r["state"] in ("running", "queued")]
+        out = []
         for r in recons.list_recons(ws):
+            if r["state"] in ("running", "queued"):
+                if r["kind"] == "fourier":
+                    what = f"Fourier transform of {r['source']}" + (f" · rows {r['rows'][0]}–{r['rows'][1]}" if r.get("rows") else "")
+                else:
+                    what = "reconstruct" + (f" · rows {r['rows'][0]}–{r['rows'][1]}" if r.get("rows") else "") + (f" · bin {r['bin']}" if (r.get("bin") or 1) > 1 else "") \
+                        + (f" · centre {r['centre']:.2f}" if isinstance(r.get("centre"), (int, float)) else "") + (f" · {r['filter']}" if r.get("filter") else "") + (f" · {r['n_views']} views" if r.get("n_views") else "")
+                out.append({"kind": r["kind"], "id": r["id"], "key": r["id"], "state": "running", "done": r["done_rows"] or 0, "total": r["total_rows"] or 0, "label": f"{r['id']} · {what}", "unit": "rows", "cancel": True})
             st = reproject.read_status(recons.recon_dir(ws, r["id"]))
             if st.get("state") in ("running", "queued"):
-                out.append({"kind": "reproject", "id": f"reproj:{r['id']}", "state": "running", "done": st.get("done_rows") or 0, "total": st.get("total_rows") or 0})
+                out.append({"kind": "reproject", "id": f"reproj:{r['id']}", "key": f"reproj:{r['id']}", "state": "running", "done": st.get("done_rows") or 0, "total": st.get("total_rows") or 0,
+                            "label": f"{r['id']} · re-projection error", "unit": "rows", "cancel": True})
+            out += self._prepare_entries(ws, r)
         for m in movie_mod.list_movies(ws):
             if m["state"] in ("running", "queued"):
-                out.append({"kind": "movie", "id": f"movie:{m['id']}", "state": "running", "done": m["done"] or 0, "total": m["frames"]})
+                out.append({"kind": "movie", "id": f"movie:{m['id']}", "key": f"movie:{m['id']}", "state": "running", "done": m["done"] or 0, "total": m["frames"],
+                            "label": f"{m['id']} · movie, {m['sweep']} sweep of {', '.join(m['panels'])}", "unit": "frames", "cancel": True})
         return out
+
+    PREPARE_STALE = 90.0        # seconds: a progress record older than this belongs to a builder that is gone
+
+    def _prepare_entries(self, ws, r) -> list:
+        """What is being prepared so that a finished Volume can be browsed: the zoom levels (pyramid.json, written by whichever process builds them) and this node's x-ordered copy
+        of a big Volume (`<copy>.progress`). They have no cancel: the builders are cheap to leave running and are restarted when needed."""
+        out, rdir = [], recons.recon_dir(ws, r["id"])
+        pj = os.path.join(pyramid.pyramid_dir(rdir), "pyramid.json")
+        pm = recons.read_json(pj, {}) if r["state"] == "done" else {}
+        if pm.get("state") == "building" and pm.get("progress") and time.time() - os.path.getmtime(pj) < self.PREPARE_STALE:
+            pr = pm["progress"]
+            out.append({"kind": "pyramid", "id": f"pyramid:{r['id']}", "key": f"pyramid:{r['id']}", "state": "running", "done": int(1000 * pr["done"] / max(pr["total"], 1)), "total": 1000,
+                        "label": f"{r['id']} · preparing the zoom levels ({pr['level']} of {pr['levels']})", "unit": "%", "cancel": False})
+        pg = pyramid.x_cache_path(rdir) + ".progress"
+        if os.path.exists(pg) and time.time() - os.path.getmtime(pg) < self.PREPARE_STALE:
+            xp = recons.read_json(pg, {})
+            if xp.get("total"):
+                out.append({"kind": "x copy", "id": f"xcopy:{r['id']}", "key": f"xcopy:{r['id']}", "state": "running", "done": int(xp.get("done") or 0), "total": int(xp["total"]),
+                            "label": f"{r['id']} · copying the volume to this node's disk (fast x-side views)", "unit": "rows", "cancel": False})
+        return out
+
+    def cancel_job(self, key: str) -> dict:
+        """Cancel the running job whose Status entry has this `key` (what the page's cancel button sends)."""
+        key = str(key)
+        if key.startswith("centre_sweep:"):
+            with self.lock:
+                job = self.jobs.get(key)
+                if job is None or job["state"] != "running":
+                    raise TomoHubError("no_job", f"no running job {key!r}", "key", "see the Status for the running jobs")
+                job["state"] = "cancelled"
+            return {"cancelling": key}
+        return self.jobs_info("cancel", key)
 
     def _volume_for(self, scan, rid):
         ws = scan.workspace.root
@@ -771,7 +816,7 @@ class Hub:
             return {"recon": None, "note": "no finished Reconstruction yet"}
         pm = self.ensure_pyramid(ws, rid)
         out = {"recon": rid, "shape": list(vol.shape), "range": meta.get("range"), "tile": pyramid.TILE,
-               "pyramid": {k: pm.get(k) for k in ("state", "levels", "done_levels", "qlo", "qhi", "error")}, "fourier": meta.get("fourier")}
+               "pyramid": {k: pm.get(k) for k in ("state", "levels", "done_levels", "qlo", "qhi", "error", "progress")}, "fourier": meta.get("fourier")}
         if display in COMPARE_DISPLAYS and display != "diff":
             if not against:
                 raise TomoHubError("no_against", f"display {display} needs `against`, the Reconstruction to compare with", "against", "set params.against to another id, e.g. r2")
@@ -1756,8 +1801,9 @@ class Hub:
             return {"scene": self.scene.state, "version": self.scene.version, "undo_depth": self.scene.undo_depth,
                     "scan": None if sc is None else sc.summary(), "scan_proposed": bool(sc and sc.spec.get("proposed")),
                     "workspace": None if sc is None else sc.workspace.root,
-                    "jobs": [{k: v for k, v in j.items() if k != "id"} | {"id": j["id"].split(":")[0]} for j in self.jobs.values() if j["state"] == "running"] + self._recon_job_entries(),
-                    "reconstructions": [] if sc is None else [{**{k: r[k] for k in ("id", "kind", "source", "state", "centre", "filter", "rows", "bin", "shape")}, "reprojection": self.reproj_summary(sc.workspace.root, r["id"])}
+                    "jobs": [{k: v for k, v in j.items() if k != "id"} | {"id": j["id"].split(":")[0], "key": j["id"], "label": self._job_label(j), "cancel": j["kind"] == "centre_sweep"}
+                             for j in self.jobs.values() if j["state"] == "running"] + self._recon_job_entries(),
+                    "reconstructions": [] if sc is None else [{**{k: r[k] for k in ("id", "kind", "source", "state", "centre", "filter", "rows", "bin", "shape", "error")}, "reprojection": self.reproj_summary(sc.workspace.root, r["id"])}
                                                           for r in recons.list_recons(sc.workspace.root)],
                     "movies": [] if sc is None else movie_mod.list_movies(sc.workspace.root),
                     "warnings": list(self.warnings), "process_rss_gb": rss_gb(), "schema": "see instructions"}
