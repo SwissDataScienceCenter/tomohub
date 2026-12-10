@@ -265,3 +265,42 @@ def test_coronal_and_sagittal_canvases_split_the_axial_height_whatever_their_sha
             assert rows["top"] < 0.02 and rows["mid"] > 0.2, rows                                    # the plane sits in the middle of its canvas, the rest is background
     finally:
         stop(proc)
+
+
+def test_a_single_slice_shows_one_view_and_a_thick_volume_still_shows_three(tmp_path):
+    """A volume with one slice has nothing to show in its side views (they would be one voxel thin): the slice viewer then shows the one plane, over the whole panel."""
+    import os
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/myhome/tt_viewer/.browsers")
+    from test_3d import pw
+    from test_e2e import free_port, http, start, stop
+    ws, ui, mp = tmp_path / "ws", free_port(), free_port()
+    h = Hub(str(ws), read_roots=[str(tmp_path)])
+    ids = {}
+    for name, shape in (("one", (1, 48, 64)), ("thick", (12, 48, 64))):
+        np.save(tmp_path / f"{name}.npy", phantom(shape))
+        ids[name] = h.import_volume("rv", str(tmp_path / f"{name}.npy"))["id"]
+        assert wait(h, ids[name])["state"] == "done"
+    proc = start(ws, tmp_path, ui, mp, tmp_path / "s.log")
+    try:
+        for _ in range(300):                                                                       # a loaded machine takes a while before the page's port answers
+            try:
+                http(ui, "apply", {"patch": {"sources": {"scan": {"workspace": "rv"}}, "panels": {"new:a": {"type": "viewer", "params": {"recon": ids["one"]}}, "new:b": {"type": "viewer", "params": {"recon": ids["thick"]}}}}})
+                break
+            except OSError:
+                time.sleep(0.5)
+        with pw.sync_playwright() as p:
+            pg = p.chromium.launch().new_page(viewport={"width": 1400, "height": 1000}); errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(f"http://127.0.0.1:{ui}/")
+            pg.wait_for_function("document.querySelectorAll('[data-vc]').length >= 6", timeout=60000)
+            for _ in range(60):
+                shown = pg.evaluate("""() => Object.fromEntries(['p1', 'p2'].map(pid => [pid, [...document.querySelectorAll(`[data-vp^="${pid}:"]`)].filter(e => e.offsetHeight > 0).map(e => [e.dataset.vp.split(':')[1], Math.round(e.getBoundingClientRect().width), Math.round(e.querySelector('canvas').getBoundingClientRect().height)])]))""")
+                if shown["p1"] and len(shown["p2"]) == 3:
+                    break
+                time.sleep(0.5)
+            assert [a for a, _, _ in shown["p1"]] == ["z"] and sorted(a for a, _, _ in shown["p2"]) == ["x", "y", "z"], shown
+            w, ch = shown["p1"][0][1], shown["p1"][0][2]
+            assert w > 400 and abs(ch - w * 48 / 64) < 4, shown                                       # the whole panel width, in the shape of the slice
+            assert not errors, errors
+    finally:
+        stop(proc)

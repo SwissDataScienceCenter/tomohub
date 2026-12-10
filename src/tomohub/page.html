@@ -544,11 +544,23 @@ function vsliders(pid, except) {                                  // sliders and
   for (const a of ['z', 'y', 'x']) { const sl = root.querySelector(`[data-vs="${pid}:${a}"]`), g = vgeom(vs, a); sl.max = g.n - 1; if (a !== except) sl.value = cur[PL[a][0]];
     root.querySelector(`[data-vi="${pid}:${a}"]`).textContent = vs.meta.fourier ? vfreq(vs, PL[a][0], cur[PL[a][0]]) : `${cur[PL[a][0]]}/${g.n - 1}`; }
 }
+function vshownPlanes(vs) {                                       // the planes of the volume worth showing: both of a plane's directions longer than one voxel; a volume that is a line or a point still shows its z plane
+  const out = ['z', 'y', 'x'].filter(a => { const g = vgeom(vs, a); return g.H > 1 && g.V > 1; });
+  return out.length === 3 ? out : out.length ? out.slice(0, 1) : ['z'];
+}
 function vresize(pid) {                                           // the axial canvas is as tall as its plane needs at its width; the coronal and sagittal canvases split the height of the axial plane
   const vs = vstate(pid), root = $('vw' + pid); if (!root || !vs.meta) return; const dpr = window.devicePixelRatio || 1;   // half and half, whatever their shape: a thin volume's planes are centred in a big canvas, so zooming has the room
   const cvs = Object.fromEntries(['z', 'y', 'x'].map(a => [a, root.querySelector(`[data-vc="${pid}:${a}"]`)])), plane = a => cvs[a].closest('.vplane');
   const set = (a, w, h) => { const cv = cvs[a]; if (!vs.size[a] || vs.size[a].w !== w || vs.size[a].h !== h) { vs.size[a] = {w, h}; cv.style.width = w + 'px'; cv.style.height = h + 'px'; cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); } };
-  const width = a => Math.max(100, Math.floor(cvs[a].parentElement.clientWidth)), gz = vgeom(vs, 'z');
+  const width = a => Math.max(100, Math.floor(cvs[a].parentElement.clientWidth));
+  const shown = vshownPlanes(vs);                                  // a plane that is one voxel thin in either direction (any plane of a single slice but the one that IS the slice) says nothing: it is not shown
+  for (const a of ['z', 'y', 'x']) { const on = shown.includes(a); plane(a).style.display = on ? '' : 'none'; if (!on) delete vs.size[a]; }
+  for (const col of root.querySelectorAll('.vcol')) col.style.display = [...col.querySelectorAll('.vplane')].some(e => e.style.display !== 'none') ? '' : 'none';
+  if (shown.length < 3) {                                           // one plane left: it gets the whole width and the height its shape needs
+    for (const a of shown) { const g = vgeom(vs, a); set(a, width(a), Math.max(40, Math.round(width(a) * g.V / g.H))); }
+    vschedule(pid); return;
+  }
+  const gz = vgeom(vs, 'z');
   set('z', width('z'), Math.max(40, Math.round(width('z') * gz.V / gz.H)));
   const total = plane('z').offsetHeight, head = a => plane(a).offsetHeight - cvs[a].offsetHeight, gap = 8;      // heights of the sliders above each canvas, measured, so both columns end together
   const h = Math.max(80, Math.floor((total - gap - head('y') - head('x')) / 2));
