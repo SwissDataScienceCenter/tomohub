@@ -4,12 +4,15 @@
 @media (prefers-color-scheme:dark){:root{--bg:#14151c;--fg:#e8e8ea;--card:#222433;--line:#3a3d52;--acc:#8d99ff;--warn:#ff6b7f;--panel:#1b1d2b;--brand:#e4e6ff}}
 input[type=range],input[type=checkbox]{accent-color:var(--acc)}
 /* branding (PSI first, developed by SDSC): a slim header row with the PSI logo and the name, and a footer; the control bar below the header row stays sticky */
+/* #top holds the brand bar, the controls and the status line. Pinned (the default): all three stay at the top while the page scrolls. Unpinned: the wrapper vanishes (display:contents), the brand bar and the status line scroll away and only the controls stay, as before. */
+#top{position:sticky;top:0;z-index:5;background:var(--bg)} body.unpinned #top{display:contents}
+#pinl{margin-left:auto;display:flex;gap:4px;align-items:center;font-size:12px;color:#888;cursor:pointer} #jobs{margin-left:12px!important}
 #brandbar{display:flex;align-items:center;gap:14px;padding:8px 16px;border-bottom:1px solid var(--line)} #brandbar img{height:30px;display:block}
 #brandbar .name{font:700 19px 'Space Grotesk',system-ui,sans-serif;color:var(--brand);letter-spacing:-.01em}
 #brandfoot{position:fixed;left:0;right:0;bottom:0;height:40px;z-index:3;display:flex;align-items:center;gap:12px;padding:0 16px;background:linear-gradient(90deg,#26235c,#000073);color:#d8daff;font-size:12px;white-space:nowrap;overflow:hidden}
 #brandfoot img{height:18px;display:block} #brandfoot img.psi{height:22px} #brandfoot .gap{flex:1} #brandfoot b{color:#fff;font-weight:500}
 /* background jobs: a chip at the right of the brand bar (the first job's bar), a popover with every job's own bar and a cancel button; a finished job stays visible for a few seconds */
-#jobs{margin-left:auto;position:relative;display:none} #jobs.on{display:block}
+#jobs{position:relative;display:none} #jobs.on{display:block}
 #jobchip{display:flex;align-items:center;gap:8px;max-width:min(60vw,560px);cursor:pointer;padding:3px 10px;font-size:12px;border-radius:14px}
 #jobchip .jl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0} #jobchip .more{color:#888}
 .pb{display:block;position:relative;overflow:hidden;width:110px;height:7px;border-radius:4px;background:var(--line);flex:none} .pb i{position:absolute;left:0;top:0;bottom:0;background:var(--acc);border-radius:4px;transition:width .6s linear}
@@ -47,7 +50,7 @@ canvas,img.p{width:100%;display:block;background:#222;image-rendering:pixelated}
 </style>
 <div id=veil role=alert aria-live=assertive><div class=box><div class=spin></div><div><b>The agent is editing the scene…</b><br><small id=veilsub></small></div></div></div>
 <div id=looking role=status><div class=spin></div><span>The agent is looking… <small id=lookingsub></small></span></div>
-<div id=brandbar><picture><source srcset="brand/psi-white.svg" media="(prefers-color-scheme: dark)"><img src="brand/psi-dark.svg" alt="PSI"></picture><span class=name>TomoHub</span><div id=jobs><button id=jobchip type=button title="background jobs"></button><div id=jobpop></div></div></div>
+<div id=top><div id=brandbar><picture><source srcset="brand/psi-white.svg" media="(prefers-color-scheme: dark)"><img src="brand/psi-dark.svg" alt="PSI"></picture><span class=name>TomoHub</span><label id=pinl title="keep the logos, the job monitor, the controls and the status line at the top while the page scrolls; untick to get more room for the panels (then only the controls stay)"><input id=pin type=checkbox checked> pin top</label><div id=jobs><button id=jobchip type=button title="background jobs"></button><div id=jobpop></div></div></div>
 <header>
  <label>projection <input id=slider type=range min=0 max=0 value=0> <input id=num type=number min=0 style="width:5em"></label>
  <span id=ang></span>
@@ -57,7 +60,7 @@ canvas,img.p{width:100%;display:block;background:#222;image-rendering:pixelated}
  <label>add <select id=add><option value="">panel…</option><option>projection</option><option>sinogram</option><option>frame_stats</option><option>centre</option><option>slice</option><option value=viewer>slice viewer (3 planes)</option><option value=reproj>projection error</option><option value=spectrum>spectrum</option><option value=slice_error>per-slice difference</option><option value=ortho>3D orthoslices</option><option value=volume3d>3D volume</option><option value=movie>movie</option></select></label>
  <label>columns <select id=cols></select></label>
  <button id=undo>undo</button></header>
-<div id=status></div><div id=msg></div><div id=grid></div>
+<div id=status></div></div><div id=msg></div><div id=grid></div>
 <footer id=brandfoot><span>developed by</span><img src="brand/sdsc-white.png" alt="Swiss Data Science Center"><span>for</span><img class=psi src="brand/psi-white.svg" alt="PSI"><span class=gap></span><span class=long><b>Paul Scherrer Institut</b> · Swiss Data Science Center</span><span>v{{version}}</span></footer>
 <script type=module>
 const $ = id => document.getElementById(id);
@@ -1139,6 +1142,8 @@ function jobsChip(s) {
   }
   for (const k of Object.keys(JOBROW)) if (!seen.has(k)) { JOBROW[k].remove(); delete JOBROW[k]; }
 }
+{ const pinned = localStorage.getItem('tomohub.pinTop') !== '0'; $('pin').checked = pinned; document.body.classList.toggle('unpinned', !pinned);
+  $('pin').onchange = () => { document.body.classList.toggle('unpinned', !$('pin').checked); localStorage.setItem('tomohub.pinTop', $('pin').checked ? '1' : '0'); }; }
 $('jobchip').onclick = () => $('jobs').classList.toggle('open');
 $('jobpop').onclick = async e => { const b = e.target.closest('button[data-key]'); if (!b) return; b.disabled = true; b.textContent = 'cancelling…'; try { await api('cancel', {key: b.dataset.key}); } catch (x) { say(String(x.message || x)); } };
 let hadJobs = false;

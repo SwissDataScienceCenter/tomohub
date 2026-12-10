@@ -327,6 +327,7 @@ def test_a_plain_wheel_over_a_slice_plane_scrolls_the_page_and_ctrl_cmd_or_pinch
         http(ui, "apply", {"patch": {"sources": {"scan": {"workspace": "rv"}}, "panels": {"new:a": {"type": "viewer", "grid": {"row": 0, "col": 0, "w": 2, "h": 1}, "params": {"recon": rid}}}}})
         with pw.sync_playwright() as p:
             pg = p.chromium.launch().new_page(viewport={"width": 1300, "height": 500})
+            pg.add_init_script("localStorage.setItem('tomohub.pinTop', '0')")        # these scroll a panel to the top of the window: the pinned top bar would cover it
             pg.goto(f"http://127.0.0.1:{ui}/")
             pg.wait_for_function("document.querySelectorAll('[data-vc]').length >= 3", timeout=30000)
             time.sleep(1.5)

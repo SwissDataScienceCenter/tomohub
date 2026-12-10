@@ -80,6 +80,7 @@ def test_3d_zoom_needs_cmd_or_ctrl_so_the_plain_wheel_scrolls_the_page(server3d)
         br = p.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
         pg = br.new_page(viewport={"width": 1300, "height": 700}); errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.add_init_script("localStorage.setItem('tomohub.pinTop', '0')")        # these scroll a panel to the top of the window: the pinned top bar would cover it
         pg.goto(f"http://127.0.0.1:{ui}/")
         pg.wait_for_function("(() => { const a = GL3.p2, b = GL3.p3; return a && a.planes.z && b && b.vol; })()", timeout=60000)
         zoom = lambda pid: pg.evaluate(f"GL3.{pid}.cam.zoom")

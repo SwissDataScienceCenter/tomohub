@@ -130,3 +130,27 @@ def test_the_page_shows_a_chip_with_a_bar_a_popover_with_cancel_and_the_outcome(
         pg.wait_for_function("document.getElementById('jobchip').innerText.includes('boom')", timeout=10000)
         assert pg.evaluate("document.querySelector('.jrow.bad') !== null") and "✗" in pg.inner_text("#jobchip")
         assert not errors, errors
+
+
+def test_the_top_stays_while_scrolling_unless_unpinned(server):
+    ui, ws = server
+    pw = pytest.importorskip("playwright.sync_api")
+    from test_e2e import http
+    http(ui, "apply", {"patch": {"panels": {f"new:{k}": {"type": "viewer", "params": {"recon": "r1"}} for k in "abc"}}})
+    rd = running(ws, "r2", 10, 40)
+    with pw.sync_playwright() as p:
+        pg = p.chromium.launch().new_page(viewport={"width": 1300, "height": 600}); errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(f"http://127.0.0.1:{ui}/")
+        pg.wait_for_function("document.getElementById('jobs').classList.contains('on') && document.querySelectorAll('[data-vc]').length >= 9", timeout=60000)
+        tops = lambda: pg.evaluate("() => ['brandbar', 'jobchip', 'status', 'pin'].map(i => Math.round(document.getElementById(i).getBoundingClientRect().top))")
+        assert pg.evaluate("document.getElementById('pin').checked")                                  # pinned by default
+        pg.evaluate("window.scrollTo(0, 900)"); time.sleep(0.3)
+        assert pg.evaluate("window.scrollY") > 300 and all(0 <= t < 150 for t in tops()), tops()    # the logos, the monitor, the status line are still on screen
+        pg.uncheck("#pin"); time.sleep(0.3)
+        pg.evaluate("window.scrollTo(0, 900)"); time.sleep(0.3)
+        t = tops(); assert t[0] < -100 and t[2] < -50, t                                           # unpinned: they scroll away, as before
+        assert pg.evaluate("document.querySelector('header').getBoundingClientRect().top") == 0    # and the controls stay
+        pg.reload(); pg.wait_for_function("document.getElementById('pin')", timeout=20000)
+        assert not pg.evaluate("document.getElementById('pin').checked")                              # the choice is remembered
+        assert not errors, errors
